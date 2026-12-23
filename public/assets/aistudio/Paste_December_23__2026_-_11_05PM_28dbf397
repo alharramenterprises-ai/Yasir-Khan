@@ -1,0 +1,2310 @@
+TOTAL CONFLICT FILES: 13
+firebase-blueprint.json
+firestore.rules
+src/App.tsx
+src/components/Sidebar.tsx
+src/components/modules/CashBookView.tsx
+src/components/modules/ProcurementView.tsx
+src/components/modules/SalesView.tsx
+src/lib/erpService.ts
+src/lib/featureSearchIndex.ts
+src/lib/rbac.ts
+src/lib/salesOffersService.ts
+src/lib/shortcuts.ts
+src/types/erp.ts
+============================================================
+
+### FILE: firebase-blueprint.json
+322:         "shortcutBindings": { "type": "array", "description": "Custom keyboard shortcuts encoded as moduleId=KEY." },
+323:         "ccvLabel": { "type": "string", "enum": ["CCV", "Summary", "DC"], "description": "Configurable sidebar/module label for Consolidated Challan Voucher." },
+324: <<<<<<< HEAD
+325:         "periodLockDate": { "type": "string", "maxLength": 10, "description": "Month-end / period accounting lock date (YYYY-MM-DD). Entries on or before this date cannot be modified." },
+326: =======
+327:         "customDomain": { "type": "string", "minLength": 4, "maxLength": 120, "pattern": "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,24}$", "description": "Optional custom domain hostname configured for the ERP (e.g. erp.alharram.com)." },
+328: >>>>>>> alharram/main
+329:         "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+330:         "updatedAt": { "type": "string", "format": "date-time" }
+---
+1068:       },
+1069:       "required": ["orgId", "offerNumber", "title", "offerType", "status", "company", "validFrom", "minQty", "bonusQty", "discountPct", "flatDiscountAmount", "usedCount", "createdBy", "createdByName", "createdAt", "updatedAt"]
+1070: <<<<<<< HEAD
+1071:     },
+1072:     "DailyCashClosing": {
+1073:       "title": "DailyCashClosing",
+1074:       "description": "End-of-day physical cash count reconciliation and daily Cash Book lock record.",
+1075:       "type": "object",
+1076:       "properties": {
+1077:         "orgId": { "type": "string", "enum": ["atlas-hq"] },
+1078:         "closingDate": { "type": "string", "minLength": 10, "maxLength": 10 },
+1079:         "openingCash": { "type": "number" },
+1080:         "cashIn": { "type": "number" },
+1081:         "cashOut": { "type": "number" },
+1082:         "expectedClosingCash": { "type": "number" },
+1083:         "countedCash": { "type": "number" },
+1084:         "variance": { "type": "number" },
+1085:         "denominations": { "type": "string", "maxLength": 300 },
+1086:         "status": { "type": "string", "enum": ["closed", "reopened"] },
+1087:         "notes": { "type": "string", "maxLength": 300 },
+1088:         "closedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+1089:         "closedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+1090:         "closedAt": { "type": "string", "format": "date-time" },
+1091:         "reopenedBy": { "type": "string", "maxLength": 128 },
+1092:         "reopenedByName": { "type": "string", "maxLength": 100 },
+1093:         "reopenedAt": { "type": "string", "format": "date-time" },
+1094:         "updatedAt": { "type": "string", "format": "date-time" }
+1095:       },
+1096:       "required": ["orgId", "closingDate", "openingCash", "cashIn", "cashOut", "expectedClosingCash", "countedCash", "variance", "denominations", "status", "closedBy", "closedByName", "closedAt", "updatedAt"]
+1097: =======
+1098: >>>>>>> alharram/main
+1099:     }
+1100:   },
+---
+1255:       "schema": { "$ref": "#/entities/SalesOffer" },
+1256:       "description": "Sales trade offers, schemes, and special discount/bonus approval requests."
+1257: <<<<<<< HEAD
+1258:     },
+1259:     "/dailyCashClosings/{closingId}": {
+1260:       "schema": { "$ref": "#/entities/DailyCashClosing" },
+1261:       "description": "Daily cash reconciliation and denomination count locks."
+1262: =======
+1263: >>>>>>> alharram/main
+1264:     }
+1265:   }
+---
+
+### FILE: firestore.rules
+416:     function isValidOrgSettings(data) {
+417:       return data.keys().hasAll(['orgId', 'companyName', 'currency', 'defaultTaxRate', 'invoicePrefix', 'poPrefix', 'updatedBy', 'updatedAt'])
+418: <<<<<<< HEAD
+419:         && data.keys().hasOnly(['orgId', 'erpName', 'companyName', 'currency', 'defaultTaxRate', 'invoicePrefix', 'poPrefix', 'principalCompanies', 'itemGroups', 'itemGroupMappings', 'shortcutBindings', 'ccvLabel', 'periodLockDate', 'updatedBy', 'updatedAt'])
+420: =======
+421:         && data.keys().hasOnly(['orgId', 'erpName', 'companyName', 'currency', 'defaultTaxRate', 'invoicePrefix', 'poPrefix', 'principalCompanies', 'itemGroups', 'itemGroupMappings', 'shortcutBindings', 'ccvLabel', 'customDomain', 'updatedBy', 'updatedAt'])
+422: >>>>>>> alharram/main
+423:         && isOrgData(data)
+424:         && (!('erpName' in data) || (data.erpName is string && data.erpName.size() >= 1 && data.erpName.size() <= 80))
+---
+433:         && (!('shortcutBindings' in data) || isStringList(data.shortcutBindings, 45))
+434:         && (!('ccvLabel' in data) || data.ccvLabel in ['CCV', 'Summary', 'DC'])
+435: <<<<<<< HEAD
+436:         && isOptStr(data, 'periodLockDate', 10)
+437: =======
+438:         && (!('customDomain' in data) || (data.customDomain is string && data.customDomain.size() >= 4 && data.customDomain.size() <= 120 && data.customDomain.matches('^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,24}$')))
+439: >>>>>>> alharram/main
+440:         && isValidId(data.updatedBy)
+441:         && data.updatedAt is timestamp;
+---
+656:     }
+657: 
+658: <<<<<<< HEAD
+659:     function isValidSalesOfferKeys(data) {
+660:       return data.keys().hasAll(['orgId', 'offerNumber', 'title', 'offerType', 'status', 'company', 'validFrom', 'minQty', 'bonusQty', 'discountPct', 'flatDiscountAmount', 'usedCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+661:         && data.keys()
+662:           .removeAll(['orgId', 'offerNumber', 'title', 'offerType', 'offerScope', 'status', 'company', 'customerId', 'customerCode', 'customerName', 'customerIds', 'customerNames', 'productId', 'productCode', 'productName', 'productIds', 'productCodes', 'productNames', 'targetExpiries', 'targetBatches', 'companyMailRef', 'validFrom', 'validTo', 'minQty', 'bonusQty'])
+663:           .removeAll(['discountPct', 'flatDiscountAmount', 'specialRate', 'maxQtyPerDay', 'maxQtyPerMonth', 'maxQtyTotal', 'usedQtyTotal', 'usedQtyMonthKey', 'usedQtyThisMonth', 'usedQtyDayKey', 'usedQtyToday', 'maxUsageCount', 'usedCount', 'salesmanName', 'remarks', 'approvedBy', 'approvedByName', 'decisionDate', 'decisionNote', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+664:           .size() == 0;
+665:     }
+666: 
+667:     function isValidSalesOfferCore(data) {
+668:       return isOrgData(data)
+669: =======
+670:     function isValidSalesOffer(data) {
+671:       return data.keys().hasAll(['orgId', 'offerNumber', 'title', 'offerType', 'status', 'company', 'validFrom', 'minQty', 'bonusQty', 'discountPct', 'flatDiscountAmount', 'usedCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+672:         && data.keys().hasOnly(['orgId', 'offerNumber', 'title', 'offerType', 'offerScope', 'status', 'company', 'customerId', 'customerCode', 'customerName', 'customerIds', 'customerNames', 'productId', 'productCode', 'productName', 'productIds', 'productCodes', 'productNames', 'targetExpiries', 'targetBatches', 'companyMailRef', 'validFrom', 'validTo', 'minQty', 'bonusQty', 'discountPct', 'flatDiscountAmount', 'specialRate', 'maxQtyPerDay', 'maxQtyPerMonth', 'maxQtyTotal', 'usedQtyTotal', 'usedQtyMonthKey', 'usedQtyThisMonth', 'usedQtyDayKey', 'usedQtyToday', 'maxUsageCount', 'usedCount', 'salesmanName', 'remarks', 'approvedBy', 'approvedByName', 'decisionDate', 'decisionNote', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+673:         && isOrgData(data)
+674: >>>>>>> alharram/main
+675:         && data.offerNumber is string && data.offerNumber.size() >= 7 && data.offerNumber.size() <= 32 && data.offerNumber.matches('^OFR-[0-9]{4}-[0-9]{4,}$')
+676:         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+---
+679:         && data.status in ['pending', 'approved', 'rejected', 'expired']
+680:         && data.company is string && data.company.size() >= 1 && data.company.size() <= 60
+681: <<<<<<< HEAD
+682:         && data.validFrom is string && data.validFrom.size() >= 4 && data.validFrom.size() <= 20
+683:         && isOptStr(data, 'validTo', 20);
+684:     }
+685: 
+686:     function isValidSalesOfferTargets(data) {
+687:       return isOptStr(data, 'customerId', 128)
+688: =======
+689:         && isOptStr(data, 'customerId', 128)
+690: >>>>>>> alharram/main
+691:         && isOptStr(data, 'customerCode', 40)
+692:         && isOptStr(data, 'customerName', 140)
+---
+701:         && (!('targetExpiries' in data) || isStringList(data.targetExpiries, 30))
+702:         && (!('targetBatches' in data) || isStringList(data.targetBatches, 40))
+703: <<<<<<< HEAD
+704:         && isOptStr(data, 'companyMailRef', 120);
+705:     }
+706: 
+707:     function isValidSalesOfferTerms(data) {
+708:       return data.minQty is number && data.minQty >= 1
+709: =======
+710:         && isOptStr(data, 'companyMailRef', 120)
+711:         && data.validFrom is string && data.validFrom.size() >= 4 && data.validFrom.size() <= 20
+712:         && isOptStr(data, 'validTo', 20)
+713:         && data.minQty is number && data.minQty >= 1
+714: >>>>>>> alharram/main
+715:         && data.bonusQty is number && data.bonusQty >= 0
+716:         && data.discountPct is number && data.discountPct >= 0 && data.discountPct <= 100
+---
+726:         && isOptNonNeg(data, 'usedQtyToday')
+727:         && isOptNonNeg(data, 'maxUsageCount')
+728: <<<<<<< HEAD
+729:         && data.usedCount is number && data.usedCount >= 0;
+730:     }
+731: 
+732:     function isValidSalesOfferAudit(data) {
+733:       return isOptStr(data, 'salesmanName', 120)
+734: =======
+735:         && data.usedCount is number && data.usedCount >= 0
+736:         && isOptStr(data, 'salesmanName', 120)
+737: >>>>>>> alharram/main
+738:         && isOptStr(data, 'remarks', 400)
+739:         && isOptStr(data, 'approvedBy', 128)
+---
+747:     }
+748: 
+749: <<<<<<< HEAD
+750:     function isValidSalesOffer(data) {
+751:       return isValidSalesOfferKeys(data)
+752:         && isValidSalesOfferCore(data)
+753:         && isValidSalesOfferTargets(data)
+754:         && isValidSalesOfferTerms(data)
+755:         && isValidSalesOfferAudit(data);
+756:     }
+757: 
+758: =======
+759: >>>>>>> alharram/main
+760:     function isValidCashBookEntry(data) {
+761:       return data.keys().hasAll(['orgId', 'entryDate', 'type', 'category', 'partyName', 'amount', 'createdBy', 'createdAt', 'updatedAt'])
+---
+1242:         || (counterId.matches('^stl_[0-9]{4}$') && isManagerOrAdmin())
+1243:         || (counterId.matches('^offer_[0-9]{4}$') && isActiveStaff());
+1244: <<<<<<< HEAD
+1245:     }
+1246: 
+1247:     function isValidPharmaReturn(data) {
+1248:       return data.keys().hasAll(['orgId', 'returnNumber', 'returnType', 'returnDate', 'company', 'partyName', 'prodCode', 'prodName', 'qty', 'rate', 'totalAmount', 'condition', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1249:         && data.keys().hasOnly(['orgId', 'returnNumber', 'returnType', 'returnDate', 'company', 'partyName', 'partyCode', 'prodCode', 'prodName', 'batchCode', 'expiryDate', 'qty', 'rate', 'totalAmount', 'condition', 'status', 'refNo', 'remarks', 'collectedByName', 'verifiedQty', 'approvedBy', 'approvedByName', 'approvedDate', 'verificationNote', 'erpAdjusted', 'adjustedAt', 'stockAdjustedQty', 'stockBatchId', 'ledgerNoteId', 'addToStock', 'postCreditNote', 'matchStatus', 'soldRefInvoice', 'soldQtyRef', 'requiresAdminApproval', 'adminExceptionApproved', 'adminApprovedBy', 'adminApprovedByName', 'adminApprovedAt', 'exceptionReason', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1250:         && isOrgData(data)
+1251:         && data.returnNumber is string && data.returnNumber.size() >= 4 && data.returnNumber.size() <= 40
+1252:         && data.returnType in ['sales_return', 'company_return']
+1253:         && data.returnDate is string && data.returnDate.size() >= 4 && data.returnDate.size() <= 20
+1254:         && data.company is string && data.company.size() >= 1 && data.company.size() <= 60
+1255:         && data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 140
+1256:         && isOptStr(data, 'partyCode', 40)
+1257:         && data.prodCode is string && data.prodCode.size() >= 1 && data.prodCode.size() <= 40
+1258:         && data.prodName is string && data.prodName.size() >= 1 && data.prodName.size() <= 140
+1259:         && isOptStr(data, 'batchCode', 40)
+1260:         && isOptStr(data, 'expiryDate', 20)
+1261:         && data.qty is number && data.qty > 0
+1262:         && data.rate is number && data.rate >= 0
+1263:         && data.totalAmount is number && data.totalAmount >= 0
+1264:         && data.condition in ['resaleable', 'short_expiry', 'expired', 'damaged']
+1265:         && data.status in ['pending', 'approved', 'settled', 'rejected']
+1266:         && isOptStr(data, 'refNo', 80)
+1267:         && isOptStr(data, 'remarks', 400)
+1268:         && isOptStr(data, 'collectedByName', 100)
+1269:         && isOptNonNeg(data, 'verifiedQty')
+1270:         && isOptStr(data, 'approvedBy', 128)
+1271:         && isOptStr(data, 'approvedByName', 100)
+1272:         && isOptStr(data, 'approvedDate', 20)
+1273:         && isOptStr(data, 'verificationNote', 300)
+1274:         && (!('erpAdjusted' in data) || data.erpAdjusted is bool)
+1275:         && isOptStr(data, 'adjustedAt', 40)
+1276:         && isOptNonNeg(data, 'stockAdjustedQty')
+1277:         && isOptStr(data, 'stockBatchId', 128)
+1278:         && isOptStr(data, 'ledgerNoteId', 128)
+1279:         && (!('addToStock' in data) || data.addToStock is bool)
+1280:         && (!('postCreditNote' in data) || data.postCreditNote is bool)
+1281:         && (!('matchStatus' in data) || data.matchStatus in ['matched', 'qty_exceeded', 'batch_mismatch', 'item_not_sold', 'customer_no_history'])
+1282:         && isOptStr(data, 'soldRefInvoice', 60)
+1283:         && isOptNonNeg(data, 'soldQtyRef')
+1284:         && (!('requiresAdminApproval' in data) || data.requiresAdminApproval is bool)
+1285:         && (!('adminExceptionApproved' in data) || data.adminExceptionApproved is bool)
+1286:         && isOptStr(data, 'adminApprovedBy', 128)
+1287:         && isOptStr(data, 'adminApprovedByName', 100)
+1288:         && isOptStr(data, 'adminApprovedAt', 40)
+1289:         && isOptStr(data, 'exceptionReason', 400)
+1290:         && isValidId(data.createdBy)
+1291:         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+1292:         && data.createdAt is timestamp
+1293:         && data.updatedAt is timestamp;
+1294:     }
+1295: 
+1296:     function isValidBatchRecall(data) {
+1297:       return data.keys().hasAll(['orgId', 'recallNumber', 'recallDate', 'company', 'prodCode', 'prodName', 'batchCode', 'severity', 'reason', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1298:         && data.keys().hasOnly(['orgId', 'recallNumber', 'recallDate', 'company', 'prodCode', 'prodName', 'batchCode', 'severity', 'authorityRef', 'reason', 'status', 'resolvedBy', 'resolvedByName', 'resolvedDate', 'resolutionNote', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1299:         && isOrgData(data)
+1300:         && data.recallNumber is string && data.recallNumber.size() >= 4 && data.recallNumber.size() <= 40
+1301:         && data.recallDate is string && data.recallDate.size() >= 4 && data.recallDate.size() <= 20
+1302:         && data.company is string && data.company.size() >= 1 && data.company.size() <= 60
+1303:         && data.prodCode is string && data.prodCode.size() >= 1 && data.prodCode.size() <= 40
+1304:         && data.prodName is string && data.prodName.size() >= 1 && data.prodName.size() <= 140
+1305:         && data.batchCode is string && data.batchCode.size() >= 1 && data.batchCode.size() <= 40
+1306:         && data.severity in ['critical_drap', 'company_recall', 'quality_hold']
+1307:         && isOptStr(data, 'authorityRef', 100)
+1308:         && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 400
+1309:         && data.status in ['active', 'returned_to_company', 'resolved']
+1310:         && isOptStr(data, 'resolvedBy', 128)
+1311:         && isOptStr(data, 'resolvedByName', 100)
+1312:         && isOptStr(data, 'resolvedDate', 20)
+1313:         && isOptStr(data, 'resolutionNote', 300)
+1314:         && isValidId(data.createdBy)
+1315:         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+1316:         && data.createdAt is timestamp
+1317:         && data.updatedAt is timestamp;
+1318:     }
+1319: 
+1320:     function isValidDamagedStock(data) {
+1321:       return data.keys().hasAll(['orgId', 'damageNumber', 'damageDate', 'company', 'prodCode', 'prodName', 'batchCode', 'qty', 'transferredQty', 'remainingQty', 'rate', 'totalValue', 'reason', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1322:         && data.keys().hasOnly(['orgId', 'damageNumber', 'damageDate', 'company', 'prodCode', 'prodName', 'batchCode', 'expiryDate', 'qty', 'transferredQty', 'remainingQty', 'rate', 'totalValue', 'reason', 'status', 'sourceStockBatchId', 'sourceReturnId', 'transferType', 'transferTo', 'transferRef', 'transferDate', 'receiverName', 'receiverMobile', 'signatureDataUrl', 'receivingPhotoDataUrl', 'remarks', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1323:         && isOrgData(data)
+1324:         && data.damageNumber is string && data.damageNumber.size() >= 4 && data.damageNumber.size() <= 40
+1325:         && data.damageDate is string && data.damageDate.size() >= 4 && data.damageDate.size() <= 20
+1326:         && data.company is string && data.company.size() >= 1 && data.company.size() <= 60
+1327:         && data.prodCode is string && data.prodCode.size() >= 1 && data.prodCode.size() <= 40
+1328:         && data.prodName is string && data.prodName.size() >= 1 && data.prodName.size() <= 140
+1329:         && data.batchCode is string && data.batchCode.size() >= 1 && data.batchCode.size() <= 40
+1330:         && isOptStr(data, 'expiryDate', 20)
+1331:         && data.qty is number && data.qty > 0
+1332:         && data.transferredQty is number && data.transferredQty >= 0
+1333:         && data.remainingQty is number && data.remainingQty >= 0
+1334:         && data.rate is number && data.rate >= 0
+1335:         && data.totalValue is number && data.totalValue >= 0
+1336:         && data.reason in ['breakage', 'box_crushed', 'moisture', 'transport', 'temp_excursion', 'other']
+1337:         && data.status in ['in_damage', 'partial_out', 'transferred_out', 'disposed', 'restored']
+1338:         && isOptStr(data, 'sourceStockBatchId', 128)
+1339:         && isOptStr(data, 'sourceReturnId', 128)
+1340:         && (!('transferType' in data) || data.transferType in ['company_return', 'quarantine_transfer', 'disposal'])
+1341:         && isOptStr(data, 'transferTo', 140)
+1342:         && isOptStr(data, 'transferRef', 80)
+1343:         && isOptStr(data, 'transferDate', 20)
+1344:         && isOptStr(data, 'receiverName', 120)
+1345:         && isOptStr(data, 'receiverMobile', 40)
+1346:         && (!('signatureDataUrl' in data) || (data.signatureDataUrl is string && data.signatureDataUrl.size() <= 90000 && data.signatureDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')))
+1347:         && (!('receivingPhotoDataUrl' in data) || (data.receivingPhotoDataUrl is string && data.receivingPhotoDataUrl.size() <= 160000 && data.receivingPhotoDataUrl.matches('^data:image/(jpeg|jpg|png|webp);base64,.*')))
+1348:         && isOptStr(data, 'remarks', 400)
+1349:         && isValidId(data.createdBy)
+1350:         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+1351:         && data.createdAt is timestamp
+1352:         && data.updatedAt is timestamp;
+1353:     }
+1354: 
+1355:     function isValidPdcCheque(data) {
+1356:       return data.keys().hasAll(['orgId', 'direction', 'chequeNo', 'bankName', 'partyName', 'issueDate', 'clearingDate', 'amount', 'status', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1357:         && data.keys().hasOnly(['orgId', 'direction', 'chequeNo', 'bankName', 'partyName', 'company', 'issueDate', 'clearingDate', 'amount', 'status', 'remarks', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'])
+1358:         && isOrgData(data)
+1359:         && data.direction in ['received', 'issued']
+1360:         && data.chequeNo is string && data.chequeNo.size() >= 1 && data.chequeNo.size() <= 40
+1361:         && data.bankName is string && data.bankName.size() >= 1 && data.bankName.size() <= 100
+1362:         && data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 140
+1363:         && isOptStr(data, 'company', 60)
+1364:         && data.issueDate is string && data.issueDate.size() >= 4 && data.issueDate.size() <= 20
+1365:         && data.clearingDate is string && data.clearingDate.size() >= 4 && data.clearingDate.size() <= 20
+1366:         && data.amount is number && data.amount > 0
+1367:         && data.status in ['pending', 'deposited', 'cleared', 'bounced']
+1368:         && isOptStr(data, 'remarks', 400)
+1369:         && isValidId(data.createdBy)
+1370:         && data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100
+1371:         && data.createdAt is timestamp
+1372:         && data.updatedAt is timestamp;
+1373:     }
+1374: 
+1375:     function isValidComplianceLog(data) {
+1376:       return data.keys().hasAll(['orgId', 'logType', 'logDate', 'unitOrItem', 'checkedBy', 'createdBy', 'createdAt', 'updatedAt'])
+1377:         && data.keys().hasOnly(['orgId', 'logType', 'logDate', 'logTime', 'unitOrItem', 'tempC', 'inRange', 'batchCode', 'qty', 'actionType', 'partyOrRef', 'checkedBy', 'remarks', 'createdBy', 'createdAt', 'updatedAt'])
+1378:         && isOrgData(data)
+1379:         && data.logType in ['cold_chain', 'narcotics']
+1380:         && data.logDate is string && data.logDate.size() >= 4 && data.logDate.size() <= 20
+1381:         && isOptStr(data, 'logTime', 12)
+1382:         && data.unitOrItem is string && data.unitOrItem.size() >= 1 && data.unitOrItem.size() <= 140
+1383:         && (!('tempC' in data) || (data.tempC is number && data.tempC >= -40 && data.tempC <= 60))
+1384:         && (!('inRange' in data) || data.inRange is bool)
+1385:         && isOptStr(data, 'batchCode', 40)
+1386:         && isOptNonNeg(data, 'qty')
+1387:         && (!('actionType' in data) || data.actionType in ['receipt', 'issue', 'check', 'alert'])
+1388:         && isOptStr(data, 'partyOrRef', 140)
+1389:         && data.checkedBy is string && data.checkedBy.size() >= 1 && data.checkedBy.size() <= 100
+1390:         && isOptStr(data, 'remarks', 400)
+1391:         && isValidId(data.createdBy)
+1392:         && data.createdAt is timestamp
+1393:         && data.updatedAt is timestamp;
+1394: =======
+1395: >>>>>>> alharram/main
+1396:     }
+1397: 
+---
+1823:           (
+1824:             isAdmin()
+1825: <<<<<<< HEAD
+1826:             && incoming().diff(existing()).affectedKeys().hasOnly(['erpName', 'companyName', 'currency', 'defaultTaxRate', 'invoicePrefix', 'poPrefix', 'principalCompanies', 'itemGroups', 'itemGroupMappings', 'shortcutBindings', 'ccvLabel', 'periodLockDate', 'updatedBy', 'updatedAt'])
+1827: =======
+1828:             && incoming().diff(existing()).affectedKeys().hasOnly(['erpName', 'companyName', 'currency', 'defaultTaxRate', 'invoicePrefix', 'poPrefix', 'principalCompanies', 'itemGroups', 'itemGroupMappings', 'shortcutBindings', 'ccvLabel', 'customDomain', 'updatedBy', 'updatedAt'])
+1829: >>>>>>> alharram/main
+1830:           ) ||
+1831:           (
+---
+
+### FILE: src/App.tsx
+78: import { SalesOffersView } from './components/modules/SalesOffersView';
+79: import { ExpiryOffersView } from './components/modules/ExpiryOffersView';
+80: <<<<<<< HEAD
+81: import { ShortExpiryView } from './components/modules/ShortExpiryView';
+82: import { LicenseAlertsView } from './components/modules/LicenseAlertsView';
+83: import { ReorderPlannerView } from './components/modules/ReorderPlannerView';
+84: import { ReturnsHubView } from './components/modules/ReturnsHubView';
+85: import { PdcTrackerView } from './components/modules/PdcTrackerView';
+86: import { AgingProfitView } from './components/modules/AgingProfitView';
+87: import { ComplianceLogView } from './components/modules/ComplianceLogView';
+88: import { BatchRecallView } from './components/modules/BatchRecallView';
+89: import { DamageStockView } from './components/modules/DamageStockView';
+90: import {
+91:   fetchBatchRecalls,
+92:   fetchComplianceLogs,
+93:   fetchDamagedStock,
+94:   fetchPdcCheques,
+95:   fetchPharmaReturns,
+96: } from './lib/pharmaOpsService';
+97: import {
+98:   evaluateCustomerLicenseAlerts,
+99:   getLicenseAlertDays,
+100: } from './lib/licenseAlerts';
+101: import {
+102:   evaluateStockExpiryAlerts,
+103:   getExpiryAlertDays,
+104:   isExpiryBannerSnoozedToday,
+105:   snoozeExpiryBannerToday,
+106: } from './lib/expiryAlerts';
+107: =======
+108: import { PdcRegisterView } from './components/modules/PdcRegisterView';
+109: import { DeepAccountingView } from './components/modules/DeepAccountingView';
+110: import { HrPayrollSuiteView } from './components/modules/HrPayrollSuiteView';
+111: import { FleetComplianceView } from './components/modules/FleetComplianceView';
+112: import { FollowUpClaimsSlaView } from './components/modules/FollowUpClaimsSlaView';
+113: import { SmartAnalyticsView } from './components/modules/SmartAnalyticsView';
+114: import {
+115:   fetchExtensionsFromServer,
+116:   loadExtensionsLocal,
+117:   persistExtensionsState,
+118: } from './lib/erpExtensionsStore';
+119: import type { ErpExtensionsState } from './types/extensions';
+120: >>>>>>> alharram/main
+121: import { fetchSalesmen } from './lib/salesmanService';
+122: import { fetchClaims, fetchClaimSettlements } from './lib/claimsService';
+---
+132:   CCVNotification,
+133:   ClaimSettlement,
+134: <<<<<<< HEAD
+135:   ComplianceLog,
+136:   BatchRecall,
+137:   DamagedStockEntry,
+138: =======
+139: >>>>>>> alharram/main
+140:   Customer,
+141:   CustomerClaim,
+---
+261:   sales_offers: 'Sales Offers & Discount / Bonus Approvals',
+262:   expiry_offers: 'Expiry & Batch Stock Offers (Company Mail Rules)',
+263: <<<<<<< HEAD
+264:   short_expiry: 'Expired & Short-Expiry Stock Reminders',
+265:   license_alerts: 'Drug License & Form-9 Expiry Alerts',
+266:   reorder_planner: 'Auto Reorder Suggestions & Purchase Planning',
+267:   returns_hub: 'Return Pickup & Warehouse Verification (SRN / PRN)',
+268:   pdc_tracker: 'PDC / Post-Dated Cheque Tracker',
+269:   aging_profit: 'Overdue Recovery Aging (30/60/90+) & Route Profit',
+270:   compliance_log: 'Cold-Chain Temperature & Narcotics Register',
+271:   batch_recall: 'Batch Recall & Quarantine Protocol',
+272:   damage_stock: 'Damage Stock Quarantine & Transfer Out',
+273: =======
+274: >>>>>>> alharram/main
+275:   party_ledger: 'Party Balance Ledger & Under Salesman',
+276:   cash_receipt: 'Cash Receipt — Single Party',
+---
+351:   const [claimSettlements, setClaimSettlements] = useState<ClaimSettlement[]>([]);
+352:   const [salesOffers, setSalesOffers] = useState<SalesOffer[]>([]);
+353: <<<<<<< HEAD
+354:   const [pharmaReturns, setPharmaReturns] = useState<PharmaReturn[]>([]);
+355:   const [pdcCheques, setPdcCheques] = useState<PdcCheque[]>([]);
+356:   const [complianceLogs, setComplianceLogs] = useState<ComplianceLog[]>([]);
+357:   const [batchRecalls, setBatchRecalls] = useState<BatchRecall[]>([]);
+358:   const [damagedStock, setDamagedStock] = useState<DamagedStockEntry[]>([]);
+359: =======
+360: >>>>>>> alharram/main
+361:   const [pendingSettleClaimId, setPendingSettleClaimId] = useState<string | null>(null);
+362:   const [salesReps, setSalesReps] = useState<SalesRep[]>([]);
+---
+522:         setClaimSettlements([]);
+523:         setSalesOffers([]);
+524: <<<<<<< HEAD
+525:         setPharmaReturns([]);
+526:         setPdcCheques([]);
+527:         setComplianceLogs([]);
+528: =======
+529: >>>>>>> alharram/main
+530:       }
+531:       setSalesReps(ds.salesReps || []);
+---
+724:         claimSettlementList,
+725:         salesOfferList,
+726: <<<<<<< HEAD
+727:         pharmaReturnList,
+728:         pdcChequeList,
+729:         complianceLogList,
+730:         batchRecallList,
+731:         damagedStockList,
+732:       ] = await Promise.all([
+733:         fetchOrgSettings(),
+734:         fetchCustomers(),
+735:         isRestrictedMR ? Promise.resolve([] as Vendor[]) : fetchVendors(),
+736:         isRestrictedMR ? Promise.resolve([] as Product[]) : fetchProducts(),
+737:         isAdminUser ? fetchInvoices() : Promise.resolve([] as Invoice[]),
+738:         isRestrictedMR ? Promise.resolve([] as PurchaseOrder[]) : fetchPurchaseOrders(),
+739:         isRestrictedMR ? Promise.resolve([] as Expense[]) : fetchExpenses(currentActor),
+740:         fetchDistributionSales(),
+741:         isRestrictedMR ? Promise.resolve([] as StockBatch[]) : fetchStockBatches(),
+742:         isRestrictedMR ? Promise.resolve([] as CustomerTarget[]) : fetchCustomerTargets(),
+743:         canReadRates ? fetchItemNetRates() : Promise.resolve([] as ItemNetRate[]),
+744:         isRestrictedMR ? Promise.resolve([] as Investment[]) : fetchInvestments(),
+745:         isRestrictedMR ? Promise.resolve([] as CashBookEntry[]) : fetchCashBookEntries(),
+746:         fetchSalesReps(),
+747:         fetchSalesRepTargets(),
+748:         fetchBookerOrders(),
+749:         fetchAttendanceLogsForActor(currentActor),
+750:         fetchRepLocationsForActor(currentActor),
+751:         isRestrictedMR ? Promise.resolve([] as RecoveryVoucher[]) : fetchRecoveryVouchers(),
+752:         isRestrictedMR ? Promise.resolve([] as PartyLedgerNote[]) : fetchPartyLedgerNotes(),
+753:         isRestrictedMR ? Promise.resolve([] as MRSalarySlip[]) : fetchSalarySlips(),
+754:         isRestrictedMR ? Promise.resolve([] as CCVDocument[]) : fetchCCVs(),
+755:         isRestrictedMR ? Promise.resolve([] as CCVInvoiceLock[]) : fetchCCVInvoiceLocks(),
+756:         isRestrictedMR ? Promise.resolve([] as CCVNotification[]) : fetchCCVNotifications(),
+757:         isRestrictedMR ? Promise.resolve([] as SalesmanDocument[]) : fetchSalesmen(),
+758: =======
+759:       ] = await Promise.all([
+760:         safeFetch('settings', () => fetchOrgSettings(), DEFAULT_SETTINGS),
+761:         safeFetch('customers', () => fetchCustomers(), [] as Customer[]),
+762:         isRestrictedMR ? Promise.resolve([] as Vendor[]) : safeFetch('vendors', () => fetchVendors(), [] as Vendor[]),
+763:         isRestrictedMR ? Promise.resolve([] as Product[]) : safeFetch('products', () => fetchProducts(), [] as Product[]),
+764:         isAdminUser ? safeFetch('invoices', () => fetchInvoices(), [] as Invoice[]) : Promise.resolve([] as Invoice[]),
+765:         isRestrictedMR
+766:           ? Promise.resolve([] as PurchaseOrder[])
+767:           : safeFetch('purchaseOrders', () => fetchPurchaseOrders(), [] as PurchaseOrder[]),
+768:         isRestrictedMR
+769:           ? Promise.resolve([] as Expense[])
+770:           : safeFetch('expenses', () => fetchExpenses(currentActor), [] as Expense[]),
+771:         safeFetch('distributionSales', () => fetchDistributionSales(), [] as DistributionSale[]),
+772:         isRestrictedMR
+773:           ? Promise.resolve([] as StockBatch[])
+774:           : safeFetch('stockBatches', () => fetchStockBatches(), [] as StockBatch[]),
+775:         isRestrictedMR
+776:           ? Promise.resolve([] as CustomerTarget[])
+777:           : safeFetch('customerTargets', () => fetchCustomerTargets(), [] as CustomerTarget[]),
+778:         canReadRates ? safeFetch('itemRates', () => fetchItemNetRates(), [] as ItemNetRate[]) : Promise.resolve([] as ItemNetRate[]),
+779:         isRestrictedMR
+780:           ? Promise.resolve([] as Investment[])
+781:           : safeFetch('investments', () => fetchInvestments(), [] as Investment[]),
+782:         isRestrictedMR
+783:           ? Promise.resolve([] as CashBookEntry[])
+784:           : safeFetch('cashBook', () => fetchCashBookEntries(), [] as CashBookEntry[]),
+785:         safeFetch('salesReps', () => fetchSalesReps(), [] as SalesRep[]),
+786:         safeFetch('salesRepTargets', () => fetchSalesRepTargets(), [] as SalesRepTarget[]),
+787:         safeFetch('bookerOrders', () => fetchBookerOrders(), [] as BookerOrder[]),
+788:         safeFetch('attendanceLogs', () => fetchAttendanceLogsForActor(currentActor), [] as AttendanceLog[]),
+789:         safeFetch('repLocations', () => fetchRepLocationsForActor(currentActor), [] as RepLocationPing[]),
+790:         isRestrictedMR
+791:           ? Promise.resolve([] as RecoveryVoucher[])
+792:           : safeFetch('recoveryVouchers', () => fetchRecoveryVouchers(), [] as RecoveryVoucher[]),
+793:         isRestrictedMR
+794:           ? Promise.resolve([] as PartyLedgerNote[])
+795:           : safeFetch('partyLedgerNotes', () => fetchPartyLedgerNotes(), [] as PartyLedgerNote[]),
+796:         isRestrictedMR
+797:           ? Promise.resolve([] as MRSalarySlip[])
+798:           : safeFetch('salarySlips', () => fetchSalarySlips(), [] as MRSalarySlip[]),
+799:         isRestrictedMR ? Promise.resolve([] as CCVDocument[]) : safeFetch('ccvs', () => fetchCCVs(), [] as CCVDocument[]),
+800:         isRestrictedMR
+801:           ? Promise.resolve([] as CCVInvoiceLock[])
+802:           : safeFetch('ccvInvoiceLocks', () => fetchCCVInvoiceLocks(), [] as CCVInvoiceLock[]),
+803:         isRestrictedMR
+804:           ? Promise.resolve([] as CCVNotification[])
+805:           : safeFetch('ccvNotifications', () => fetchCCVNotifications(), [] as CCVNotification[]),
+806:         isRestrictedMR ? Promise.resolve([] as SalesmanDocument[]) : safeFetch('salesmen', () => fetchSalesmen(), [] as SalesmanDocument[]),
+807: >>>>>>> alharram/main
+808:         isRestrictedMR ? Promise.resolve([] as BankAccount[]) : fetchBanks().catch(() => [] as BankAccount[]),
+809:         isRestrictedMR ? Promise.resolve([] as CustomerClaim[]) : fetchClaims().catch(() => [] as CustomerClaim[]),
+---
+810:         isRestrictedMR ? Promise.resolve([] as ClaimSettlement[]) : fetchClaimSettlements().catch(() => [] as ClaimSettlement[]),
+811:         isRestrictedMR ? Promise.resolve([] as SalesOffer[]) : fetchSalesOffers().catch(() => [] as SalesOffer[]),
+812: <<<<<<< HEAD
+813:         fetchPharmaReturns().catch(() => [] as PharmaReturn[]),
+814:         isRestrictedMR ? Promise.resolve([] as PdcCheque[]) : fetchPdcCheques().catch(() => [] as PdcCheque[]),
+815:         isRestrictedMR ? Promise.resolve([] as ComplianceLog[]) : fetchComplianceLogs().catch(() => [] as ComplianceLog[]),
+816:         isRestrictedMR ? Promise.resolve([] as BatchRecall[]) : fetchBatchRecalls().catch(() => [] as BatchRecall[]),
+817:         isRestrictedMR ? Promise.resolve([] as DamagedStockEntry[]) : fetchDamagedStock().catch(() => [] as DamagedStockEntry[]),
+818:       ]);
+819:       setPharmaReturns(pharmaReturnList);
+820: =======
+821:       ]);
+822: 
+823:       if (attemptedQueries > 0 && offlineErrorsCount === attemptedQueries) {
+824:         const [cached, queue] = await Promise.all([
+825:           loadOfflineDatasetCache(profile.uid),
+826:           getOfflineQueue(),
+827:         ]);
+828:         const baseDataset = cached?.dataset || latestBackupDatasetRef.current;
+829:         if (baseDataset) {
+830:           const patched = applyOutboxOverlayToDataset(
+831:             baseDataset,
+832:             queue,
+833:             profile.uid,
+834:             profile.displayName || 'Offline Staff'
+835:           );
+836:           applyDatasetState(patched);
+837:         }
+838:         return;
+839:       }
+840: 
+841: >>>>>>> alharram/main
+842:       if (!isRestrictedMR) {
+843:         setBanks(bankList);
+---
+845:         setClaimSettlements(claimSettlementList);
+846:         setSalesOffers(salesOfferList);
+847: <<<<<<< HEAD
+848:         setPdcCheques(pdcChequeList);
+849:         setComplianceLogs(complianceLogList);
+850:         setBatchRecalls(batchRecallList);
+851:         setDamagedStock(damagedStockList);
+852: =======
+853: >>>>>>> alharram/main
+854:       }
+855:       const fullDataset: ErpBackupDataset = {
+---
+2214:               entries={cashBookEntries}
+2215:               banks={banks}
+2216: <<<<<<< HEAD
+2217:               periodLockDate={settings.periodLockDate}
+2218: =======
+2219: >>>>>>> alharram/main
+2220:               onReload={loadWorkspaceData}
+2221:               onOpenBanks={() => setActiveModule('banks')}
+---
+2325:               salesmen={salesmen}
+2326:               offers={salesOffers}
+2327: <<<<<<< HEAD
+2328:               onReload={loadWorkspaceData}
+2329:             />
+2330:           )}
+2331: 
+2332:           {activeModule === 'short_expiry' && canAccessModule(effectiveRole, 'short_expiry', customModules) && (
+2333:             <ShortExpiryView
+2334:               companyName={settings.companyName}
+2335:               currency={settings.currency}
+2336:               stockBatches={stockBatches}
+2337:               alertDays={expiryAlertDays}
+2338:               onChangeAlertDays={setExpiryAlertDays}
+2339:               onOpenExpiryOffers={() => setActiveModule('expiry_offers')}
+2340:               onOpenInventory={() => setActiveModule('inventory')}
+2341:             />
+2342:           )}
+2343: 
+2344:           {activeModule === 'license_alerts' && canAccessModule(effectiveRole, 'license_alerts', customModules) && (
+2345:             <LicenseAlertsView
+2346:               customers={customers}
+2347:               alertDays={licenseAlertDays}
+2348:               onChangeAlertDays={setLicenseAlertDays}
+2349:             />
+2350:           )}
+2351: 
+2352:           {activeModule === 'reorder_planner' && canAccessModule(effectiveRole, 'reorder_planner', customModules) && (
+2353:             <ReorderPlannerView
+2354:               currency={settings.currency}
+2355:               products={products}
+2356:               stockBatches={stockBatches}
+2357:               distributionSales={distributionSales}
+2358:               onOpenProcurement={() => setActiveModule('procurement')}
+2359:             />
+2360:           )}
+2361: 
+2362:           {activeModule === 'returns_hub' && canAccessModule(effectiveRole, 'returns_hub', customModules) && (
+2363:             <ReturnsHubView
+2364:               role={effectiveRole}
+2365:               actor={actor}
+2366:               companyName={settings.companyName}
+2367:               currency={settings.currency}
+2368:               companies={effectiveCompanies}
+2369:               customers={customers}
+2370:               distributionSales={distributionSales}
+2371:               invoices={invoices}
+2372:               invoiceItemsById={invoiceItemsById}
+2373:               products={products}
+2374:               stockBatches={stockBatches}
+2375:               returnsList={pharmaReturns}
+2376:               onReload={loadWorkspaceData}
+2377:             />
+2378:           )}
+2379: 
+2380:           {activeModule === 'pdc_tracker' && canAccessModule(effectiveRole, 'pdc_tracker', customModules) && (
+2381:             <PdcTrackerView
+2382:               role={effectiveRole}
+2383:               actor={actor}
+2384:               currency={settings.currency}
+2385:               companies={effectiveCompanies}
+2386:               banks={banks}
+2387:               customers={customers}
+2388:               cheques={pdcCheques}
+2389:               onReload={loadWorkspaceData}
+2390:             />
+2391:           )}
+2392: 
+2393:           {activeModule === 'aging_profit' && canAccessModule(effectiveRole, 'aging_profit', customModules) && (
+2394:             <AgingProfitView
+2395:               companyName={settings.companyName}
+2396:               currency={settings.currency}
+2397:               customers={customers}
+2398:               invoices={invoices}
+2399:               recoveryVouchers={recoveryVouchers}
+2400:               distributionSales={distributionSales}
+2401:               itemRates={rbac.canViewProfit(effectiveRole) ? itemRates : []}
+2402:             />
+2403:           )}
+2404: 
+2405:           {activeModule === 'compliance_log' && canAccessModule(effectiveRole, 'compliance_log', customModules) && (
+2406:             <ComplianceLogView
+2407:               role={effectiveRole}
+2408:               actor={actor}
+2409:               logs={complianceLogs}
+2410:               onReload={loadWorkspaceData}
+2411:             />
+2412:           )}
+2413: 
+2414:           {activeModule === 'batch_recall' && canAccessModule(effectiveRole, 'batch_recall', customModules) && (
+2415:             <BatchRecallView
+2416:               role={effectiveRole}
+2417:               actor={actor}
+2418:               companyName={settings.companyName}
+2419:               currency={settings.currency}
+2420:               companies={effectiveCompanies}
+2421:               products={products}
+2422:               stockBatches={stockBatches}
+2423:               distributionSales={distributionSales}
+2424:               customers={customers}
+2425:               recalls={batchRecalls}
+2426:               onReload={loadWorkspaceData}
+2427:             />
+2428:           )}
+2429: 
+2430:           {activeModule === 'damage_stock' && canAccessModule(effectiveRole, 'damage_stock', customModules) && (
+2431:             <DamageStockView
+2432:               role={effectiveRole}
+2433:               actor={actor}
+2434:               companyName={settings.companyName}
+2435:               currency={settings.currency}
+2436:               companies={effectiveCompanies}
+2437:               products={products}
+2438:               stockBatches={stockBatches}
+2439:               damagedList={damagedStock}
+2440: =======
+2441: >>>>>>> alharram/main
+2442:               onReload={loadWorkspaceData}
+2443:             />
+---
+2746:               salesmen={salesmen}
+2747:               salesOffers={salesOffers}
+2748: <<<<<<< HEAD
+2749:               batchRecalls={batchRecalls}
+2750:               damagedStock={damagedStock}
+2751:               ccvs={ccvs}
+2752:               ccvInvoiceLocks={ccvInvoiceLocks}
+2753:               cashBookEntries={cashBookEntries}
+2754: =======
+2755: >>>>>>> alharram/main
+2756:               newInvoiceTrigger={newInvoiceTrigger}
+2757:               onReload={loadWorkspaceData}
+---
+
+### FILE: src/components/Sidebar.tsx
+42:   BadgePercent,
+43:   CalendarClock,
+44: <<<<<<< HEAD
+45:   AlertTriangle,
+46:   FileBadge2,
+47:   ShoppingCart,
+48:   RotateCcw,
+49:   ThermometerSnowflake,
+50:   Ban,
+51:   PackageX,
+52: =======
+53:   CreditCard,
+54:   Fuel,
+55:   PhoneCall,
+56:   Sparkles,
+57:   Award,
+58: >>>>>>> alharram/main
+59: } from 'lucide-react';
+60: import { useEffect, useState } from 'react';
+---
+126:   { id: 'sales_offers', label: 'Offers & Approvals', icon: BadgePercent, group: 'Operations' },
+127:   { id: 'expiry_offers', label: 'Expiry / Batch Offers', icon: CalendarClock, group: 'Operations' },
+128: <<<<<<< HEAD
+129:   { id: 'short_expiry', label: 'Expired / Short Expiry', icon: AlertTriangle, group: 'Operations' },
+130:   { id: 'license_alerts', label: 'Drug License & Form-9', icon: FileBadge2, group: 'Operations' },
+131:   { id: 'reorder_planner', label: 'Auto Reorder Suggestions', icon: ShoppingCart, group: 'Operations' },
+132:   { id: 'returns_hub', label: 'Sales & Company Returns', icon: RotateCcw, group: 'Operations' },
+133:   { id: 'damage_stock', label: 'Damage Stock & Transfer Out', icon: PackageX, group: 'Operations' },
+134:   { id: 'pdc_tracker', label: 'PDC / Cheque Tracker', icon: Landmark, group: 'Operations' },
+135:   { id: 'aging_profit', label: 'Aging & Route Profit', icon: Clock, group: 'Operations' },
+136: =======
+137: >>>>>>> alharram/main
+138:   { id: 'finance', label: 'Finance & Expenses', icon: Wallet, group: 'Operations' },
+139:   { id: 'pdc_register', label: 'PDC Cheques Register', icon: CreditCard, group: 'Operations' },
+---
+
+### FILE: src/components/modules/CashBookView.tsx
+1: import { useMemo, useState } from 'react';
+2: <<<<<<< HEAD
+3: import {
+4:   Calculator,
+5:   Banknote,
+6:   BookOpen,
+7:   Building2,
+8:   Download,
+9:   FileText,
+10:   Lock,
+11:   MessageCircle,
+12:   Plus,
+13:   Search,
+14:   Trash2,
+15:   Unlock,
+16: } from 'lucide-react';
+17: =======
+18: import { Banknote, BookOpen, Building2, Download, FileText, MessageCircle, Plus, Search, Trash2 } from 'lucide-react';
+19: >>>>>>> alharram/main
+20: import {
+21:   AccountOnMode,
+---
+144:   const [saving, setSaving] = useState(false);
+145: 
+146: <<<<<<< HEAD
+147:   // Daily Cash Closing & Note Denomination Counter (#1)
+148:   const [showClosingPanel, setShowClosingPanel] = useState(false);
+149:   const [closingDate, setClosingDate] = useState(new Date().toISOString().slice(0, 10));
+150:   const [closings, setClosings] = useState<DailyCashClosing[]>([]);
+151:   const [denomCounts, setDenomCounts] = useState<DenominationCounts>({});
+152:   const [closingNotes, setClosingNotes] = useState('');
+153:   const [closingBusy, setClosingBusy] = useState(false);
+154: 
+155:   const loadClosings = async () => {
+156:     try {
+157:       const list = await fetchDailyCashClosings();
+158:       setClosings(list);
+159:     } catch {
+160:       // Offline / permission fallback keeps existing local list
+161:     }
+162:   };
+163: 
+164:   useEffect(() => {
+165:     loadClosings();
+166:   }, []);
+167: 
+168:   const closedDateSet = useMemo(
+169:     () => new Set(closings.filter((c) => c.status === 'closed').map((c) => c.closingDate)),
+170:     [closings]
+171:   );
+172: 
+173:   const selectedClosingRecord = useMemo(
+174:     () => closings.find((c) => c.closingDate === closingDate) || null,
+175:     [closings, closingDate]
+176:   );
+177: 
+178:   useEffect(() => {
+179:     if (selectedClosingRecord) {
+180:       setDenomCounts(parseDenominationJson(selectedClosingRecord.denominations));
+181:       setClosingNotes(selectedClosingRecord.notes || '');
+182:     } else {
+183:       setDenomCounts({});
+184:       setClosingNotes('');
+185:     }
+186:   }, [selectedClosingRecord]);
+187: 
+188:   const dailySummary = useMemo(
+189:     () => computeDailyCashSummary(entries, closingDate),
+190:     [entries, closingDate]
+191:   );
+192:   const countedCashTotal = useMemo(() => computeDenominationTotal(denomCounts), [denomCounts]);
+193:   const cashVariance = useMemo(
+194:     () => computeCashVariance(countedCashTotal, dailySummary.expectedClosingCash),
+195:     [countedCashTotal, dailySummary.expectedClosingCash]
+196:   );
+197: 
+198: =======
+199: >>>>>>> alharram/main
+200:   const activeBanks = useMemo(() => banks.filter((b) => b.status === 'active'), [banks]);
+201:   const bankBalanceMap = useMemo(() => buildBankBalanceMap(banks, entries), [banks, entries]);
+---
+
+### FILE: src/components/modules/ProcurementView.tsx
+19:   Boxes,
+20:   Receipt,
+21: <<<<<<< HEAD
+22:   Copy,
+23: =======
+24: >>>>>>> alharram/main
+25: } from 'lucide-react';
+26: import {
+---
+163:   const [editAdjReason, setEditAdjReason] = useState('');
+164:   const [editRemarks, setEditRemarks] = useState('');
+165: <<<<<<< HEAD
+166:   const [receiveAdjustments, setReceiveAdjustments] = useState<
+167:     Record<string, { receivedQty: number; shortQty: number; extraBonusQty: number }>
+168:   >({});
+169:   const [claimCopied, setClaimCopied] = useState(false);
+170: =======
+171: >>>>>>> alharram/main
+172: 
+173:   // Vendor modal
+---
+512:     try {
+513:       const rows = await fetchPurchaseOrderItems(po.id);
+514: <<<<<<< HEAD
+515:       const mapped = rows.map((it) => {
+516:         const prod = products.find((p) => p.id === it.productId);
+517:         const tpVal = it.tp && it.tp > 0 ? it.tp : prod?.unitPrice || 0;
+518:         const mrpVal =
+519:           it.mrp && it.mrp > 0 ? it.mrp : prod?.mrp && prod.mrp > 0 ? prod.mrp : calcMrpFromTp(tpVal);
+520:         return { ...it, mrp: mrpVal, tp: tpVal };
+521:       });
+522:       setInspectPoItems(mapped);
+523:       const initAdj: Record<string, { receivedQty: number; shortQty: number; extraBonusQty: number }> = {};
+524:       mapped.forEach((it) => {
+525:         initAdj[it.id] = {
+526:           receivedQty: it.quantity,
+527:           shortQty: 0,
+528:           extraBonusQty: 0,
+529:         };
+530:       });
+531:       setReceiveAdjustments(initAdj);
+532: =======
+533:       setInspectPoItems(
+534:         rows.map((it) => {
+535:           const prod = products.find((p) => p.id === it.productId);
+536:           const tpVal = it.tp && it.tp > 0 ? it.tp : prod?.unitPrice || 0;
+537:           const mrpVal =
+538:             it.mrp && it.mrp > 0 ? it.mrp : prod?.mrp && prod.mrp > 0 ? prod.mrp : calcMrpFromTp(tpVal);
+539:           return { ...it, mrp: mrpVal, tp: tpVal };
+540:         })
+541:       );
+542: >>>>>>> alharram/main
+543:     } catch (err) {
+544:       setErrorMsg(err instanceof Error ? err.message : 'Unable to load purchase order items.');
+---
+548:   };
+549: 
+550: <<<<<<< HEAD
+551:   const inspectVariance = useMemo(() => {
+552:     const lines: PoReceiveLineInput[] = inspectPoItems.map((it) => {
+553:       const adj = receiveAdjustments[it.id] || {
+554:         receivedQty: it.quantity,
+555:         shortQty: 0,
+556:         extraBonusQty: 0,
+557:       };
+558:       return {
+559:         productId: it.productId,
+560:         productName: it.productName,
+561:         billedQty: it.quantity,
+562:         billedBonus: it.bonusQty || 0,
+563:         unitCost: it.unitCost,
+564:         receivedQty: adj.receivedQty,
+565:         shortQty: adj.shortQty,
+566:         extraBonusQty: adj.extraBonusQty,
+567:       };
+568:     });
+569:     return computePoReceiveVariance(lines);
+570:   }, [inspectPoItems, receiveAdjustments]);
+571: 
+572:   const handleCopyShortageClaim = async () => {
+573:     if (!inspectPo || !inspectVariance.hasAnyMismatch) return;
+574:     const text = buildShortSupplyClaimText({
+575:       companyName: settings.companyName || 'Al-Harram Enterprises',
+576:       vendorName: inspectPo.vendorName,
+577:       poNumber: inspectPo.grnNumber || inspectPo.poNumber,
+578:       companyInvoiceNo: editCompInvNo || inspectPo.companyInvoiceNo,
+579:       variance: inspectVariance,
+580:       currency,
+581:     });
+582:     try {
+583:       await navigator.clipboard.writeText(text);
+584:       setClaimCopied(true);
+585:       setNoticeMsg('Short-supply claim note copied to clipboard — ready to paste into WhatsApp or Email.');
+586:       setTimeout(() => setClaimCopied(false), 3000);
+587:     } catch {
+588:       setErrorMsg('Unable to copy claim note automatically.');
+589:     }
+590:   };
+591: 
+592: =======
+593: >>>>>>> alharram/main
+594:   const handleSaveInspectMeta = async () => {
+595:     if (!inspectPo) return;
+---
+677:             mrp: it.mrp,
+678:             tp: it.tp,
+679: <<<<<<< HEAD
+680:             bonusQty: actualBonus,
+681:             quantity: actualQty,
+682: =======
+683:             bonusQty: it.bonusQty || 0,
+684:             quantity: it.quantity,
+685: >>>>>>> alharram/main
+686:           };
+687:         })
+---
+2293:                       <th className="py-2.5 px-2 text-right">Ctn Adj</th>
+2294:                       <th className="py-2.5 px-2 text-right">Bonus</th>
+2295: <<<<<<< HEAD
+2296:                       <th className="py-2.5 px-2 text-right">Billed</th>
+2297:                       <th className="py-2.5 px-2 text-right text-emerald-800">Rcvd</th>
+2298:                       <th className="py-2.5 px-2 text-right text-rose-800">Short</th>
+2299:                       <th className="py-2.5 px-2 text-right text-indigo-800">+Bonus</th>
+2300: =======
+2301:                       <th className="py-2.5 px-2 text-right">Eff. Qty</th>
+2302: >>>>>>> alharram/main
+2303:                       <th className="py-2.5 px-2 text-right">Cost</th>
+2304:                       <th className="py-2.5 px-2 text-right">Disc %</th>
+---
+2407:                           <td className="py-2 px-2 text-right font-mono">{it.bonusQty ?? 0}</td>
+2408:                           <td className="py-2 px-2 text-right font-mono font-semibold">{it.quantity}</td>
+2409: <<<<<<< HEAD
+2410:                           <td className="py-2 px-2 text-right">
+2411:                             {canEditBatch ? (
+2412:                               <input
+2413:                                 type="number"
+2414:                                 min={0}
+2415:                                 value={receiveAdjustments[it.id]?.receivedQty ?? it.quantity}
+2416:                                 onChange={(e) => {
+2417:                                   const recv = Math.max(0, Math.floor(Number(e.target.value) || 0));
+2418:                                   const autoShort = Math.max(0, it.quantity - recv);
+2419:                                   setReceiveAdjustments((prev) => ({
+2420:                                     ...prev,
+2421:                                     [it.id]: {
+2422:                                       receivedQty: recv,
+2423:                                       shortQty: autoShort,
+2424:                                       extraBonusQty: prev[it.id]?.extraBonusQty ?? 0,
+2425:                                     },
+2426:                                   }));
+2427:                                 }}
+2428:                                 className="w-16 px-1.5 py-1 text-xs font-mono text-right border border-emerald-300 bg-emerald-50/30 rounded"
+2429:                               />
+2430:                             ) : (
+2431:                               <span className="font-mono text-slate-700">{it.quantity}</span>
+2432:                             )}
+2433:                           </td>
+2434:                           <td className="py-2 px-2 text-right">
+2435:                             {canEditBatch ? (
+2436:                               <input
+2437:                                 type="number"
+2438:                                 min={0}
+2439:                                 value={receiveAdjustments[it.id]?.shortQty ?? 0}
+2440:                                 onChange={(e) => {
+2441:                                   const sVal = Math.max(0, Math.floor(Number(e.target.value) || 0));
+2442:                                   setReceiveAdjustments((prev) => ({
+2443:                                     ...prev,
+2444:                                     [it.id]: {
+2445:                                       receivedQty: prev[it.id]?.receivedQty ?? it.quantity,
+2446:                                       shortQty: sVal,
+2447:                                       extraBonusQty: prev[it.id]?.extraBonusQty ?? 0,
+2448:                                     },
+2449:                                   }));
+2450:                                 }}
+2451:                                 className={`w-14 px-1.5 py-1 text-xs font-mono text-right border rounded ${
+2452:                                   (receiveAdjustments[it.id]?.shortQty ?? 0) > 0
+2453:                                     ? 'border-rose-400 bg-rose-50 text-rose-800 font-semibold'
+2454:                                     : 'border-slate-300'
+2455:                                 }`}
+2456:                               />
+2457:                             ) : (
+2458:                               <span className="font-mono text-slate-400">—</span>
+2459:                             )}
+2460:                           </td>
+2461:                           <td className="py-2 px-2 text-right">
+2462:                             {canEditBatch ? (
+2463:                               <input
+2464:                                 type="number"
+2465:                                 min={0}
+2466:                                 value={receiveAdjustments[it.id]?.extraBonusQty ?? 0}
+2467:                                 onChange={(e) => {
+2468:                                   const bVal = Math.max(0, Math.floor(Number(e.target.value) || 0));
+2469:                                   setReceiveAdjustments((prev) => ({
+2470:                                     ...prev,
+2471:                                     [it.id]: {
+2472:                                       receivedQty: prev[it.id]?.receivedQty ?? it.quantity,
+2473:                                       shortQty: prev[it.id]?.shortQty ?? 0,
+2474:                                       extraBonusQty: bVal,
+2475:                                     },
+2476:                                   }));
+2477:                                 }}
+2478:                                 className="w-14 px-1.5 py-1 text-xs font-mono text-right border border-indigo-200 bg-indigo-50/20 rounded"
+2479:                               />
+2480:                             ) : (
+2481:                               <span className="font-mono text-slate-400">—</span>
+2482:                             )}
+2483:                           </td>
+2484: =======
+2485: >>>>>>> alharram/main
+2486:                           <td className="py-2 px-2 text-right font-mono">{formatMoney(it.unitCost, currency)}</td>
+2487:                           <td className="py-2 px-2 text-right font-mono text-blue-700">
+---
+2500:                     {inspectPoItems.length === 0 && (
+2501:                       <tr>
+2502: <<<<<<< HEAD
+2503:                         <td colSpan={15} className="py-8 text-center text-slate-500">
+2504: =======
+2505:                         <td colSpan={12} className="py-8 text-center text-slate-500">
+2506: >>>>>>> alharram/main
+2507:                           No line items found for this purchase order.
+2508:                         </td>
+---
+2514:             )}
+2515: 
+2516: <<<<<<< HEAD
+2517:             {/* Bill vs Received Variance Summary & Shortage Claim (#12) */}
+2518:             {rbac.canApprovePO(role) && inspectPo.status === 'approved' && inspectVariance.hasAnyMismatch && (
+2519:               <div className="rounded-lg border border-rose-300 bg-rose-50/70 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+2520:                 <div className="flex items-center gap-2 text-rose-900 font-medium">
+2521:                   <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0" />
+2522:                   <span>
+2523:                     <strong>Bill vs Received Variance:</strong> Short{' '}
+2524:                     <span className="font-mono font-bold">{inspectVariance.totalShortQty}</span> units
+2525:                     (Claim Value:{' '}
+2526:                     <span className="font-mono font-bold">{formatMoney(inspectVariance.totalShortValue, currency)}</span>)
+2527:                     {inspectVariance.totalExtraBonusQty > 0 && (
+2528:                       <>
+2529:                         {' '}· Extra Bonus:{' '}
+2530:                         <span className="font-mono font-bold text-indigo-800">+{inspectVariance.totalExtraBonusQty}</span>
+2531:                       </>
+2532:                     )}
+2533:                     . Saved automatically to GRN remarks when received.
+2534:                   </span>
+2535:                 </div>
+2536:                 <button
+2537:                   type="button"
+2538:                   onClick={handleCopyShortageClaim}
+2539:                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-rose-700 hover:bg-rose-800 text-white rounded-lg shrink-0"
+2540:                 >
+2541:                   <Copy className="w-3.5 h-3.5" />
+2542:                   <span>{claimCopied ? 'Claim Copied!' : 'Copy Shortage Claim'}</span>
+2543:                 </button>
+2544:               </div>
+2545:             )}
+2546: 
+2547: =======
+2548: >>>>>>> alharram/main
+2549:             <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
+2550:               <div className="flex flex-wrap items-center gap-4 font-mono text-slate-700">
+---
+
+### FILE: src/components/modules/SalesView.tsx
+139:   salesmen?: SalesmanDocument[];
+140:   salesOffers?: SalesOffer[];
+141: <<<<<<< HEAD
+142:   batchRecalls?: BatchRecall[];
+143:   damagedStock?: DamagedStockEntry[];
+144:   ccvs?: CCVDocument[];
+145:   ccvInvoiceLocks?: CCVInvoiceLock[];
+146:   cashBookEntries?: CashBookEntry[];
+147: =======
+148: >>>>>>> alharram/main
+149:   newInvoiceTrigger?: number;
+150:   onReload: () => Promise<void>;
+---
+182:   appliedHintText?: string;
+183:   offerManualOverride?: boolean;
+184: <<<<<<< HEAD
+185:   contractRateApplied?: boolean;
+186:   contractRateNote?: string;
+187: =======
+188: >>>>>>> alharram/main
+189: }
+190: 
+---
+202:   salesmen = [],
+203:   salesOffers = [],
+204: <<<<<<< HEAD
+205:   batchRecalls = [],
+206:   damagedStock = [],
+207:   ccvs = [],
+208:   ccvInvoiceLocks = [],
+209:   cashBookEntries = [],
+210: =======
+211: >>>>>>> alharram/main
+212:   newInvoiceTrigger = 0,
+213:   onReload,
+---
+647:   };
+648: 
+649: <<<<<<< HEAD
+650:   const resolveFefoLockedBatch = (prod: Product, refDate: string) => {
+651:     const effectiveDate = refDate || new Date().toISOString().slice(0, 10);
+652:     const baseCandidates = getAvailableProductBatches(prod, stockBatches).filter(
+653:       (b) =>
+654:         !findActiveBatchRecall(prod.sku, b.batchNo, batchRecalls) &&
+655:         !inspectBatchDamageHold(prod.sku, b.batchNo, stockBatches, damagedStock).isFullyInDamage
+656:     );
+657:     const candidates = filterBatchesByExpiryLock(baseCandidates, effectiveDate, invoiceLocks.minExpiryDays);
+658:     const fefo = pickFefoBatchNo(candidates, effectiveDate);
+659:     if (fefo?.batchNo) {
+660:       return resolveLockedBatchForProduct(prod, stockBatches, fefo.batchNo);
+661:     }
+662:     if ((invoiceLocks.minExpiryDays || 0) > 0 && baseCandidates.length > 0 && candidates.length === 0) {
+663:       return {
+664:         batchNo: '',
+665:         expiryDate: '',
+666:         batchExp: '',
+667:         mrp: calcMrpFromTp(prod.unitPrice || 0),
+668:         tp: prod.unitPrice || 0,
+669:         isLocked: false,
+670:         isPriceLocked: false,
+671:         options: [],
+672:       };
+673:     }
+674:     return resolveLockedBatchForProduct(prod, stockBatches, undefined);
+675:   };
+676: 
+677: =======
+678: >>>>>>> alharram/main
+679:   const openNewInvoiceModal = () => {
+680:     setErrorMsg(null);
+---
+686:     setSelectedCustomerId(custId);
+687:     syncDraftDualFromCustomer(custId);
+688: <<<<<<< HEAD
+689:     if (isBookerLocked) {
+690:       const bk = resolveSalesmanFromLock(invoiceLocks.bookerId, invoiceLocks.bookerName);
+691:       setSelectedBookerObj(bk);
+692:       setBookerName(bk?.name || invoiceLocks.bookerName || '');
+693:     } else {
+694:       setBookerName('');
+695:       setSelectedBookerObj(null);
+696:     }
+697:     if (isSalesmanLocked) {
+698:       const sm = resolveSalesmanFromLock(invoiceLocks.salesmanId, invoiceLocks.salesmanName);
+699:       setSelectedSalesmanObj(sm);
+700:       setSalesmanName(sm?.name || invoiceLocks.salesmanName || '');
+701:     } else {
+702:       setSalesmanName('');
+703:       setSelectedSalesmanObj(null);
+704:     }
+705:     setInvoiceStatus(
+706:       rbac.canIssueOrPayInvoice(role)
+707:         ? firstCust?.cashOnly
+708:           ? 'paid'
+709:           : 'issued'
+710:         : 'draft'
+711:     );
+712:     setInvoiceNotes('');
+713:     const modalDate =
+714:       invoiceLocks.maxBackdateDays === 0 ? new Date().toISOString().slice(0, 10) : issueDate;
+715:     if (modalDate !== issueDate) {
+716:       setIssueDate(modalDate);
+717:     }
+718:     const initialLines: DraftInvoiceLine[] = firstProd
+719:       ? (() => {
+720:           const locked = resolveFefoLockedBatch(firstProd, issueDate);
+721: =======
+722:     setCcv(String(23785 + invoices.length));
+723:     setBookerName('');
+724:     setSelectedBookerObj(null);
+725:     setSalesmanName('');
+726:     setSelectedSalesmanObj(null);
+727:     setInvoiceStatus(rbac.canIssueOrPayInvoice(role) ? 'issued' : 'draft');
+728:     setInvoiceNotes('');
+729:     const initialLines: DraftInvoiceLine[] = firstProd
+730:       ? (() => {
+731:           const locked = resolveLockedBatchForProduct(firstProd, stockBatches);
+732: >>>>>>> alharram/main
+733:           return [
+734:             {
+---
+749:         })()
+750:       : [];
+751: <<<<<<< HEAD
+752:     setLineItems(applyOffersToDraftLines(applyContractsToDraftLines(initialLines, custId), custId, issueDate));
+753: =======
+754:     setLineItems(applyOffersToDraftLines(initialLines, custId, issueDate));
+755: >>>>>>> alharram/main
+756:     setShowInvoiceModal(true);
+757:   };
+---
+1166:       const queuedOffline = q.some((it) => it.kind === 'create_invoice' && it.payload.clientDocId === createdId);
+1167: 
+1168: <<<<<<< HEAD
+1169:       // Direct Cash Party: auto-post paid invoice cash amount directly into Cash Book (idempotent ID)
+1170:       let cashBookPosted = false;
+1171:       let cashBookQueuedOffline = false;
+1172:       let cashBookError: string | null = null;
+1173:       if (customer.cashOnly && enforcedStatus === 'paid' && submitGrandTotal > 0) {
+1174:         const cbDocId = `cb_inv_${createdId}`;
+1175:         try {
+1176:           await createCashBookEntry(actor, {
+1177:             clientDocId: cbDocId,
+1178:             entryDate: issueDate,
+1179:             type: 'in',
+1180:             category: 'Customer Receipt',
+1181:             partyName: chosenSettlement?.company || customer.company || customer.name,
+1182:             amount: submitGrandTotal,
+1183:             paymentMethod: 'cash',
+1184:             chequeOrRefNo: assignedInvoiceNumber,
+1185:             linkedInvoiceId: createdId,
+1186:             accountOn: draftAccountOn,
+1187:             originalPartyId: customer.id,
+1188:             originalPartyCode: customer.custCode,
+1189:             originalPartyName: customer.company || customer.name,
+1190:             settlementPartyId: chosenSettlement?.id,
+1191:             settlementPartyCode: chosenSettlement?.custCode,
+1192:             settlementPartyName: chosenSettlement?.company,
+1193:             notes: `Direct Cash Invoice #${assignedInvoiceNumber}`,
+1194:           });
+1195:           cashBookPosted = true;
+1196:           const qAfterCb = await getOfflineQueue();
+1197:           cashBookQueuedOffline = qAfterCb.some(
+1198:             (it) => it.kind === 'create_cashbook_entry' && it.payload.clientDocId === cbDocId
+1199:           );
+1200:         } catch (cbErr) {
+1201:           cashBookError = cbErr instanceof Error ? cbErr.message : 'Cash Book posting failed.';
+1202:         }
+1203:       }
+1204: 
+1205: =======
+1206: >>>>>>> alharram/main
+1207:       // Record consumed offer quantities against day/month/total caps when saved online
+1208:       const capFailures: string[] = [];
+---
+1236: 
+1237:       await onReload();
+1238: <<<<<<< HEAD
+1239:       const cbSuffix = cashBookError
+1240:         ? ` (Cash Book warning: ${cashBookError})`
+1241:         : cashBookPosted
+1242:           ? cashBookQueuedOffline
+1243:             ? ` • Cash PKR ${Math.round(submitGrandTotal).toLocaleString('en-PK')} queued for Cash Book.`
+1244:             : ` • Cash PKR ${Math.round(submitGrandTotal).toLocaleString('en-PK')} posted directly to Cash Book.`
+1245:           : '';
+1246: =======
+1247: >>>>>>> alharram/main
+1248:       setStatusNotice(
+1249:         queuedOffline || cashBookQueuedOffline || (typeof navigator !== 'undefined' && !navigator.onLine)
+---
+1250:           ? {
+1251:               tone: 'offline',
+1252: <<<<<<< HEAD
+1253:               text: `Offline Mode: Invoice #${assignedInvoiceNumber} saved locally on this device — will auto-sync when internet connects.${cbSuffix}`,
+1254:             }
+1255:           : cashBookError
+1256:             ? {
+1257:                 tone: 'offline',
+1258:                 text: `Invoice #${assignedInvoiceNumber} saved, but Cash Book entry could not be posted: ${cashBookError}`,
+1259:               }
+1260:             : capFailures.length > 0
+1261:               ? {
+1262:                   tone: 'offline',
+1263:                   text: `Invoice #${assignedInvoiceNumber} saved, but offer cap usage could not update for: ${capFailures.join(', ')}. Log manually in Sales Offers.${cbSuffix}`,
+1264:                 }
+1265:               : {
+1266:                   tone: 'success',
+1267:                   text:
+1268:                     loggedOffersCount > 0
+1269:                       ? `Distribution Invoice #${assignedInvoiceNumber} saved & offer cap usage updated (${loggedOffersCount} offer${loggedOffersCount > 1 ? 's' : ''}).${cbSuffix}`
+1270:                       : `Distribution Invoice #${assignedInvoiceNumber} saved successfully.${cbSuffix}`,
+1271:                 }
+1272: =======
+1273:               text: `Offline Mode: Invoice #${assignedInvoiceNumber} saved locally on this device — will auto-sync when internet connects.`,
+1274:             }
+1275:           : capFailures.length > 0
+1276:             ? {
+1277:                 tone: 'offline',
+1278:                 text: `Invoice #${assignedInvoiceNumber} saved, but offer cap usage could not update for: ${capFailures.join(', ')}. Log manually in Sales Offers.`,
+1279:               }
+1280:             : {
+1281:                 tone: 'success',
+1282:                 text:
+1283:                   loggedOffersCount > 0
+1284:                     ? `Distribution Invoice #${assignedInvoiceNumber} saved & offer cap usage updated (${loggedOffersCount} offer${loggedOffersCount > 1 ? 's' : ''}).`
+1285:                     : `Distribution Invoice #${assignedInvoiceNumber} saved successfully.`,
+1286:               }
+1287: >>>>>>> alharram/main
+1288:       );
+1289:     } catch (err) {
+---
+2190:                       setSelectedCustomerId(nextCustId);
+2191:                       syncDraftDualFromCustomer(nextCustId);
+2192: <<<<<<< HEAD
+2193:                       const nextCustObj = customers.find((c) => c.id === nextCustId);
+2194:                       if (nextCustObj?.cashOnly && rbac.canIssueOrPayInvoice(role)) {
+2195:                         setInvoiceStatus('paid');
+2196:                       }
+2197:                       setLineItems((prev) =>
+2198:                         applyOffersToDraftLines(
+2199:                           applyContractsToDraftLines(
+2200:                             prev.map((li) => ({ ...li, offerManualOverride: false })),
+2201:                             nextCustId
+2202:                           ),
+2203: =======
+2204:                       setLineItems((prev) =>
+2205:                         applyOffersToDraftLines(
+2206:                           prev.map((li) => ({ ...li, offerManualOverride: false })),
+2207: >>>>>>> alharram/main
+2208:                           nextCustId,
+2209:                           issueDate
+---
+2503:                 </div>
+2504:                 <div>
+2505: <<<<<<< HEAD
+2506:                   <label className="block text-xs font-medium text-slate-700 mb-1 flex items-center gap-1">
+2507:                     Date
+2508:                     {typeof invoiceLocks.maxBackdateDays === 'number' && (
+2509:                       <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-800">
+2510:                         <Lock className="w-2.5 h-2.5" />
+2511:                         {invoiceLocks.maxBackdateDays === 0 ? 'Today Only' : `Max ${invoiceLocks.maxBackdateDays}d`}
+2512:                       </span>
+2513:                     )}
+2514:                   </label>
+2515: =======
+2516:                   <label className="block text-xs font-medium text-slate-700 mb-1">Date</label>
+2517: >>>>>>> alharram/main
+2518:                   <input
+2519:                     type="date"
+---
+2520:                     required
+2521:                     value={issueDate}
+2522: <<<<<<< HEAD
+2523:                     readOnly={invoiceLocks.maxBackdateDays === 0}
+2524:                     max={typeof invoiceLocks.maxBackdateDays === 'number' ? new Date().toISOString().slice(0, 10) : undefined}
+2525: =======
+2526: >>>>>>> alharram/main
+2527:                     onChange={(e) => {
+2528:                       const nextDate = e.target.value;
+---
+2532:                       );
+2533:                     }}
+2534: <<<<<<< HEAD
+2535:                     className={`w-full px-3 py-2 text-sm border rounded-lg ${
+2536:                       invoiceLocks.maxBackdateDays === 0
+2537:                         ? 'border-amber-300 bg-amber-50 text-amber-950 cursor-not-allowed'
+2538:                         : 'border-slate-300'
+2539:                     }`}
+2540:                   />
+2541:                   {(() => {
+2542:                     const dCheck = checkInvoiceDateLock(
+2543:                       issueDate,
+2544:                       new Date().toISOString().slice(0, 10),
+2545:                       invoiceLocks.maxBackdateDays
+2546:                     );
+2547:                     if (dCheck.allowed) return null;
+2548:                     return (
+2549:                       <p className="text-[10px] font-semibold text-rose-700 mt-0.5 leading-tight">
+2550:                         {dCheck.reason}
+2551:                       </p>
+2552:                     );
+2553:                   })()}
+2554: =======
+2555:                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+2556:                   />
+2557: >>>>>>> alharram/main
+2558:                 </div>
+2559:                 <div>
+---
+2592:                       const p = lockedProducts.find((x) => x.status === 'active') || lockedProducts[0];
+2593:                       if (p) {
+2594: <<<<<<< HEAD
+2595:                         const locked = resolveFefoLockedBatch(p, issueDate);
+2596: =======
+2597:                         const locked = resolveLockedBatchForProduct(p, stockBatches);
+2598: >>>>>>> alharram/main
+2599:                         const nextLines: DraftInvoiceLine[] = [
+2600:                           ...lineItems,
+---
+2614:                           },
+2615:                         ];
+2616: <<<<<<< HEAD
+2617:                         setLineItems(
+2618:                           applyOffersToDraftLines(
+2619:                             applyContractsToDraftLines(nextLines, selectedCustomerId),
+2620:                             selectedCustomerId,
+2621:                             issueDate
+2622:                           )
+2623:                         );
+2624: =======
+2625:                         setLineItems(applyOffersToDraftLines(nextLines, selectedCustomerId, issueDate));
+2626: >>>>>>> alharram/main
+2627:                       }
+2628:                     }}
+---
+2690:                             offerManualOverride: false,
+2691:                           };
+2692: <<<<<<< HEAD
+2693:                           setLineItems(
+2694:                             applyOffersToDraftLines(
+2695:                               applyContractsToDraftLines(copy, selectedCustomerId),
+2696:                               selectedCustomerId,
+2697:                               issueDate
+2698:                             )
+2699:                           );
+2700: =======
+2701:                           setLineItems(applyOffersToDraftLines(copy, selectedCustomerId, issueDate));
+2702: >>>>>>> alharram/main
+2703:                         }}
+2704:                         className="col-span-3 px-2 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+---
+2718:                         ))}
+2719:                       </select>
+2720: <<<<<<< HEAD
+2721:                       {(() => {
+2722:                         const expiryRefDate = issueDate || new Date().toISOString().slice(0, 10);
+2723:                         const filteredOptions = (invoiceLocks.minExpiryDays || 0) > 0
+2724:                           ? batchInfo.options.filter((o) =>
+2725:                               isBatchAllowedByExpiryLock(o.expiryDate, expiryRefDate, invoiceLocks.minExpiryDays).allowed
+2726:                             )
+2727:                           : batchInfo.options;
+2728:                         const hasSelectedInFiltered = filteredOptions.some((o) => o.batchNo === batchInfo.batchNo);
+2729:                         if (batchInfo.options.length > 1) {
+2730:                           return (
+2731:                             <select
+2732:                               value={batchInfo.batchNo}
+2733:                               onChange={(e) => {
+2734:                                 const chosen = batchInfo.options.find((o) => o.batchNo === e.target.value);
+2735:                                 if (!chosen) return;
+2736:                                 const copy = [...lineItems];
+2737:                                 copy[idx] = {
+2738:                                   ...copy[idx],
+2739:                                   batchNo: chosen.batchNo,
+2740:                                   expiryDate: chosen.expiryDate,
+2741:                                   batchExp: chosen.batchExp,
+2742:                                   batchLocked: true,
+2743:                                   priceLocked: chosen.tp > 0 || chosen.mrp > 0,
+2744:                                   mrp: chosen.mrp,
+2745:                                   unitPrice: chosen.tp,
+2746:                                   offerManualOverride: false,
+2747:                                 };
+2748:                                 setLineItems(applyOffersToDraftLines(copy, selectedCustomerId, issueDate));
+2749:                               }}
+2750:                               title="Locked to Purchase batches — select batch to load its fixed Expiry, MRP & TP"
+2751:                               className="col-span-2 px-2 py-1.5 text-xs font-mono border border-emerald-300 bg-emerald-50/40 text-slate-900 rounded-lg"
+2752:                             >
+2753:                               {!hasSelectedInFiltered && batchInfo.batchNo && (
+2754:                                 <option value={batchInfo.batchNo}>
+2755:                                   [SHORT EXP] {batchInfo.batchExp}
+2756:                                 </option>
+2757:                               )}
+2758:                               {filteredOptions.length === 0 && !batchInfo.batchNo && (
+2759:                                 <option value="">No batch &gt; {invoiceLocks.minExpiryDays}d</option>
+2760:                               )}
+2761:                               {filteredOptions.map((o) => (
+2762:                                 <option key={`${o.batchNo}-${o.expiryDate}-${o.tp}`} value={o.batchNo}>
+2763:                                   {o.batchExp} · TP {o.tp.toFixed(2)} ({o.closingUnits})
+2764:                                 </option>
+2765:                               ))}
+2766:                             </select>
+2767:                           );
+2768:                         }
+2769:                         return null;
+2770:                       })()}
+2771:                       {batchInfo.options.length <= 1 && (batchInfo.isLocked ? (
+2772: =======
+2773:                       {batchInfo.options.length > 1 ? (
+2774:                         <select
+2775:                           value={batchInfo.batchNo}
+2776:                           onChange={(e) => {
+2777:                             const chosen = batchInfo.options.find((o) => o.batchNo === e.target.value);
+2778:                             if (!chosen) return;
+2779:                             const copy = [...lineItems];
+2780:                             copy[idx] = {
+2781:                               ...copy[idx],
+2782:                               batchNo: chosen.batchNo,
+2783:                               expiryDate: chosen.expiryDate,
+2784:                               batchExp: chosen.batchExp,
+2785:                               batchLocked: true,
+2786:                               priceLocked: chosen.tp > 0 || chosen.mrp > 0,
+2787:                               mrp: chosen.mrp,
+2788:                               unitPrice: chosen.tp,
+2789:                               offerManualOverride: false,
+2790:                             };
+2791:                             setLineItems(applyOffersToDraftLines(copy, selectedCustomerId, issueDate));
+2792:                           }}
+2793:                           title="Locked to Purchase batches — select batch to load its fixed Expiry, MRP & TP"
+2794:                           className="col-span-2 px-2 py-1.5 text-xs font-mono border border-emerald-300 bg-emerald-50/40 text-slate-900 rounded-lg"
+2795:                         >
+2796:                           {batchInfo.options.map((o) => (
+2797:                             <option key={`${o.batchNo}-${o.expiryDate}-${o.tp}`} value={o.batchNo}>
+2798:                               {o.batchExp} · TP {o.tp.toFixed(2)} ({o.closingUnits})
+2799:                             </option>
+2800:                           ))}
+2801:                         </select>
+2802:                       ) : batchInfo.isLocked ? (
+2803: >>>>>>> alharram/main
+2804:                         <div className="col-span-2 relative" title="Fixed from Purchase — Batch & Expiry cannot be edited">
+2805:                           <input
+---
+2894:                             offerManualOverride: false,
+2895:                           };
+2896: <<<<<<< HEAD
+2897:                           setLineItems(
+2898:                             applyOffersToDraftLines(
+2899:                               applyContractsToDraftLines(copy, selectedCustomerId),
+2900:                               selectedCustomerId,
+2901:                               issueDate
+2902:                             )
+2903:                           );
+2904: =======
+2905:                           setLineItems(applyOffersToDraftLines(copy, selectedCustomerId, issueDate));
+2906: >>>>>>> alharram/main
+2907:                         }}
+2908:                         className={`col-span-1 px-2 py-1.5 text-xs font-mono text-right border rounded-lg cursor-pointer ${
+---
+2953:                       <button
+2954:                         type="button"
+2955: <<<<<<< HEAD
+2956:                         onClick={() => {
+2957:                           setActiveHistoryLineIdx((prev) =>
+2958:                             prev === idx ? null : prev !== null && prev > idx ? prev - 1 : prev
+2959:                           );
+2960: =======
+2961:                         onClick={() =>
+2962: >>>>>>> alharram/main
+2963:                           setLineItems(
+2964:                             applyOffersToDraftLines(
+---
+2967:                               issueDate
+2968:                             )
+2969: <<<<<<< HEAD
+2970:                           );
+2971:                         }}
+2972: =======
+2973:                           )
+2974:                         }
+2975: >>>>>>> alharram/main
+2976:                         className="col-span-1 p-1.5 text-slate-400 hover:text-red-700 justify-self-end"
+2977:                         aria-label="Remove line"
+---
+2980:                       </button>
+2981:                     </div>
+2982: <<<<<<< HEAD
+2983:                     {li.contractRateApplied && li.contractRateNote && (
+2984:                       <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-indigo-800 text-[10px] font-semibold">
+2985:                         <Tag className="w-2.5 h-2.5" />
+2986:                         <span>Contract Rate Auto-Applied: {li.contractRateNote}</span>
+2987:                       </div>
+2988:                     )}
+2989:                     {activeHistoryLineIdx === idx && lineProd && (() => {
+2990:                       const selCustForRate = customers.find((c) => c.id === selectedCustomerId);
+2991:                       const { partyHistory, allHistory } = findSaleHistoryForProduct({
+2992:                         customer: selCustForRate,
+2993:                         product: lineProd,
+2994:                         distributionSales,
+2995:                         limit: 12,
+2996:                       });
+2997:                       const rowsToShow =
+2998:                         historyScope === 'party' ? partyHistory : allHistory;
+2999:                       return (
+3000:                         <div className="rounded-lg border border-sky-300 bg-sky-50/70 p-2.5 space-y-2 text-[11px]">
+3001:                           <div className="flex flex-wrap items-center justify-between gap-2">
+3002:                             <div className="flex items-center gap-2 font-semibold text-sky-950">
+3003:                               <History className="w-3.5 h-3.5 text-sky-700" />
+3004:                               <span>Sales History — {lineProd.name}</span>
+3005:                             </div>
+3006:                             <div className="flex items-center gap-1.5">
+3007:                               <button
+3008:                                 type="button"
+3009:                                 onClick={() => setHistoryScope('party')}
+3010:                                 className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+3011:                                   historyScope === 'party'
+3012:                                     ? 'bg-sky-700 text-white border-sky-700'
+3013:                                     : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+3014:                                 }`}
+3015:                               >
+3016:                                 This Party ({partyHistory.length})
+3017:                               </button>
+3018:                               <button
+3019:                                 type="button"
+3020:                                 onClick={() => setHistoryScope('all')}
+3021:                                 className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+3022:                                   historyScope === 'all'
+3023:                                     ? 'bg-sky-700 text-white border-sky-700'
+3024:                                     : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+3025:                                 }`}
+3026:                               >
+3027:                                 All Parties ({allHistory.length})
+3028:                               </button>
+3029:                               <button
+3030:                                 type="button"
+3031:                                 onClick={() => setActiveHistoryLineIdx(null)}
+3032:                                 className="p-0.5 text-slate-500 hover:text-slate-900"
+3033:                                 aria-label="Close sales history"
+3034:                               >
+3035:                                 <X className="w-3.5 h-3.5" />
+3036:                               </button>
+3037:                             </div>
+3038:                           </div>
+3039: 
+3040:                           {rowsToShow.length === 0 ? (
+3041:                             <div className="text-[11px] text-slate-600 bg-white border border-sky-200 rounded px-2.5 py-2">
+3042:                               {historyScope === 'party'
+3043:                                 ? 'No previous sale found for this party. Switch to "All Parties" tab to see general history.'
+3044:                                 : 'No previous sales history found for this item.'}
+3045:                             </div>
+3046:                           ) : (
+3047:                             <div className="overflow-x-auto bg-white border border-sky-200 rounded">
+3048:                               <table className="w-full text-left border-collapse text-[10px]">
+3049:                                 <thead>
+3050:                                   <tr className="bg-sky-100/70 text-sky-950 font-semibold border-b border-sky-200">
+3051:                                     <th className="py-1 px-2">Date</th>
+3052:                                     <th className="py-1 px-2">INV #</th>
+3053:                                     <th className="py-1 px-2">Party</th>
+3054:                                     <th className="py-1 px-2">Batch</th>
+3055:                                     <th className="py-1 px-2 text-right">TP</th>
+3056:                                     <th className="py-1 px-2 text-right">Qty</th>
+3057:                                     <th className="py-1 px-2 text-right">Bon</th>
+3058:                                     <th className="py-1 px-2 text-right">Disc</th>
+3059:                                     <th className="py-1 px-2 text-right">Apply</th>
+3060:                                   </tr>
+3061:                                 </thead>
+3062:                                 <tbody className="divide-y divide-slate-100">
+3063:                                   {rowsToShow.map((h, hi) => (
+3064:                                     <tr key={`${h.invoiceNo}-${h.date}-${hi}`} className="hover:bg-sky-50/60">
+3065:                                       <td className="py-1 px-2 font-mono whitespace-nowrap">{h.date || '—'}</td>
+3066:                                       <td className="py-1 px-2 font-mono whitespace-nowrap">{h.invoiceNo || '—'}</td>
+3067:                                       <td className="py-1 px-2 max-w-[160px] truncate">{h.partyName || '—'}</td>
+3068:                                       <td className="py-1 px-2 font-mono">{h.batch || '—'}</td>
+3069:                                       <td className="py-1 px-2 font-mono text-right font-semibold">
+3070:                                         {Math.round(h.rate * 100) / 100}
+3071:                                       </td>
+3072:                                       <td className="py-1 px-2 font-mono text-right">{h.qty}</td>
+3073:                                       <td className="py-1 px-2 font-mono text-right">{h.bonus}</td>
+3074:                                       <td className="py-1 px-2 font-mono text-right">{h.discount}</td>
+3075:                                       <td className="py-1 px-2 text-right">
+3076:                                         <button
+3077:                                           type="button"
+3078:                                           onClick={() => {
+3079:                                             const copy = [...lineItems];
+3080:                                             const nextLine = {
+3081:                                               ...copy[idx],
+3082:                                               quantity: Math.max(1, Math.floor(h.qty || 1)),
+3083:                                               bonus: Math.max(0, h.bonus || 0),
+3084:                                               discountAmount: Math.max(0, h.discount || 0),
+3085:                                               offerManualOverride: true,
+3086:                                             };
+3087:                                             if (!batchInfo.isPriceLocked && h.rate > 0) {
+3088:                                               nextLine.unitPrice = h.rate;
+3089:                                               nextLine.mrp = calcMrpFromTp(h.rate);
+3090:                                             }
+3091:                                             copy[idx] = nextLine;
+3092:                                             setLineItems(copy);
+3093:                                             setActiveHistoryLineIdx(null);
+3094:                                           }}
+3095:                                           className="px-2 py-0.5 rounded bg-sky-700 hover:bg-sky-800 text-white font-semibold"
+3096:                                         >
+3097:                                           Use
+3098:                                         </button>
+3099:                                       </td>
+3100:                                     </tr>
+3101:                                   ))}
+3102:                                 </tbody>
+3103:                               </table>
+3104:                             </div>
+3105:                           )}
+3106:                         </div>
+3107:                       );
+3108:                     })()}
+3109:                     {(() => {
+3110:                       const recalled = findActiveBatchRecall(
+3111:                         lineProd?.sku,
+3112:                         batchInfo.batchNo || li.batchNo,
+3113:                         batchRecalls
+3114:                       );
+3115:                       const dmgHold = inspectBatchDamageHold(
+3116:                         lineProd?.sku,
+3117:                         batchInfo.batchNo || li.batchNo,
+3118:                         stockBatches,
+3119:                         damagedStock
+3120:                       );
+3121:                       const prodLockCheck = lineProd
+3122:                         ? doesProductMatchLocks(productLockMetaMap.get(lineProd.id), invoiceLocks)
+3123:                         : { allowed: true, reasons: [] as string[] };
+3124:                       const expLockCheck = (invoiceLocks.minExpiryDays || 0) > 0
+3125:                         ? isBatchAllowedByExpiryLock(
+3126:                             batchInfo.isLocked ? batchInfo.expiryDate : li.expiryDate,
+3127:                             issueDate || new Date().toISOString().slice(0, 10),
+3128:                             invoiceLocks.minExpiryDays
+3129:                           )
+3130:                         : { allowed: true, daysLeft: null, expiryIso: null };
+3131:                       const discBonusCheck = checkLineDiscountBonusLock({
+3132:                         quantity: Math.max(1, li.quantity),
+3133:                         unitPrice: batchInfo.isPriceLocked ? batchInfo.tp : Math.max(0, li.unitPrice),
+3134:                         discountAmount: Math.max(0, li.discountAmount),
+3135:                         bonus: Math.max(0, li.bonus),
+3136:                         maxDiscountPct: invoiceLocks.maxDiscountPct,
+3137:                         maxBonusPct: invoiceLocks.maxBonusPct,
+3138:                       });
+3139:                       const matchedOptForStock = batchInfo.options.find(
+3140:                         (o) => o.batchNo === (batchInfo.batchNo || li.batchNo)
+3141:                       );
+3142:                       const lineAvailStock = lineProd
+3143:                         ? dmgHold.damagedQty > 0 && dmgHold.saleableQty !== null
+3144:                           ? dmgHold.saleableQty
+3145:                           : matchedOptForStock && matchedOptForStock.source === 'stock_batch'
+3146:                             ? Math.max(0, matchedOptForStock.closingUnits)
+3147:                             : Math.max(0, Number(lineProd.stockQty) || 0)
+3148:                         : null;
+3149:                       const stockLockCheck = checkAvailableStockLock({
+3150:                         requestedQty: Math.max(1, li.quantity) + Math.max(0, li.bonus),
+3151:                         availableQty: lineAvailStock,
+3152:                         enabled: invoiceLocks.preventNegativeStock,
+3153:                         label: lineProd ? `${lineProd.name}${batchInfo.batchNo ? ` [${batchInfo.batchNo}]` : ''}` : undefined,
+3154:                       });
+3155:                       return (
+3156:                         <>
+3157:                           {!prodLockCheck.allowed && (
+3158:                             <div className="px-2.5 py-1.5 rounded text-[11px] font-bold bg-amber-600 text-white flex items-center justify-between gap-2">
+3159:                               <span>LOCKED OUT — {prodLockCheck.reasons.join(' ')}</span>
+3160:                               <span className="font-mono text-[10px] uppercase shrink-0">Remove / Switch</span>
+3161:                             </div>
+3162:                           )}
+3163:                           {!discBonusCheck.allowed && (
+3164:                             <div className="px-2.5 py-1.5 rounded text-[11px] font-bold bg-rose-600 text-white flex items-center justify-between gap-2">
+3165:                               <span>DISC/BONUS LOCK — {discBonusCheck.reasons.join(' ')}</span>
+3166:                               <span className="font-mono text-[10px] uppercase shrink-0">Cannot Bill</span>
+3167:                             </div>
+3168:                           )}
+3169:                           {!stockLockCheck.allowed && (
+3170:                             <div className="px-2.5 py-1.5 rounded text-[11px] font-bold bg-rose-700 text-white flex items-center justify-between gap-2">
+3171:                               <span>STOCK LOCK — {stockLockCheck.reason}</span>
+3172:                               <span className="font-mono text-[10px] uppercase shrink-0">Out of Stock</span>
+3173:                             </div>
+3174:                           )}
+3175:                           {!expLockCheck.allowed && (
+3176:                             <div className="px-2.5 py-1.5 rounded text-[11px] font-bold bg-rose-600 text-white flex items-center justify-between gap-2">
+3177:                               <span>SHORT EXPIRY LOCK — {expLockCheck.reason}</span>
+3178:                               <span className="font-mono text-[10px] uppercase shrink-0">Cannot Bill</span>
+3179:                             </div>
+3180:                           )}
+3181:                           {recalled && (
+3182:                             <div className="px-2.5 py-1.5 rounded text-[11px] font-bold bg-rose-600 text-white flex items-center justify-between gap-2">
+3183:                               <span>
+3184:                                 BLOCKED / QUARANTINED — {recalled.recallNumber} ({recalled.batchCode}): {recalled.reason}
+3185:                               </span>
+3186:                               <span className="font-mono text-[10px] uppercase shrink-0">Cannot Bill</span>
+3187:                             </div>
+3188:                           )}
+3189:                           {dmgHold.isFullyInDamage ? (
+3190:                             <div className="px-2.5 py-1.5 rounded text-[11px] font-bold bg-rose-700 text-white flex items-center justify-between gap-2">
+3191:                               <span>
+3192:                                 DAMAGE HOLD — All {dmgHold.damagedQty} units of batch {batchInfo.batchNo || li.batchNo} are in Damage Stock (available in Transfer Out only).
+3193:                               </span>
+3194:                               <span className="font-mono text-[10px] uppercase shrink-0">Cannot Bill</span>
+3195:                             </div>
+3196:                           ) : dmgHold.damagedQty > 0 ? (
+3197:                             <div className="px-2.5 py-1 rounded text-[11px] font-medium bg-amber-50 border border-amber-300 text-amber-900 flex items-center justify-between gap-2">
+3198:                               <span>
+3199:                                 Damage Hold Active: {dmgHold.damagedQty} unit(s) excluded from Sales Invoice
+3200:                                 {dmgHold.saleableQty !== null ? ` · ${dmgHold.saleableQty} saleable left` : ''}
+3201:                               </span>
+3202:                               <span className="font-mono text-[10px] uppercase shrink-0">Transfer Out Only</span>
+3203:                             </div>
+3204:                           ) : null}
+3205:                         </>
+3206:                       );
+3207:                     })()}
+3208: =======
+3209: >>>>>>> alharram/main
+3210:                     {(li.appliedOfferId || li.appliedHintText) && (
+3211:                       <div className="flex items-center justify-between gap-2 px-2 py-1 rounded text-[11px] leading-tight border bg-slate-50/80 border-slate-200/80">
+---
+
+### FILE: src/lib/erpService.ts
+222:     shortcutBindings?: string[];
+223:     ccvLabel?: CCVMenuLabel;
+224: <<<<<<< HEAD
+225:     periodLockDate?: string;
+226: =======
+227:     customDomain?: string;
+228: >>>>>>> alharram/main
+229:   }
+230: ): Promise<void> {
+---
+270:       payload.ccvLabel = nextCcvLabel;
+271:     }
+272: <<<<<<< HEAD
+273:     if (input.periodLockDate !== undefined) {
+274:       const cleanLock = clampText(input.periodLockDate.trim(), 10);
+275:       if (/^\d{4}-\d{2}-\d{2}$/.test(cleanLock)) {
+276:         payload.periodLockDate = cleanLock;
+277:       } else if (existing.exists()) {
+278:         payload.periodLockDate = deleteField();
+279:       }
+280:     } else if (typeof existingData.periodLockDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(existingData.periodLockDate)) {
+281:       payload.periodLockDate = existingData.periodLockDate;
+282: =======
+283:     if (input.customDomain !== undefined) {
+284:       const cleanDomain = normalizeDomainInput(input.customDomain);
+285:       if (cleanDomain) {
+286:         if (!isValidDomain(cleanDomain)) {
+287:           throw new Error('Please enter a valid domain name (e.g. erp.alharram.com).');
+288:         }
+289:         payload.customDomain = cleanDomain;
+290:       } else if (existing.exists() && existingData.customDomain) {
+291:         payload.customDomain = deleteField();
+292:       }
+293:     } else if (existingData.customDomain) {
+294:       payload.customDomain = existingData.customDomain;
+295: >>>>>>> alharram/main
+296:     }
+297:     if (existing.exists()) {
+---
+
+### FILE: src/lib/featureSearchIndex.ts
+296:     keywords: ['expiry offer', 'batch offer', 'expiry stock', 'short expiry', '04-2027', '05-2027', 'company mail offer', 'stock bonus', 'batch discount', 'o2'],
+297:   },
+298: <<<<<<< HEAD
+299:   short_expiry: {
+300:     subtitle: 'Automatic reminders for expired, critical (≤30d) & short-expiry stock batches with value at risk',
+301:     keywords: ['expired', 'short expiry', 'expiry alert', 'expiry reminder', 'near expiry', 'expire stock', 'expiring soon', 'batch expiry', 'return claim', 'o3'],
+302:   },
+303:   license_alerts: {
+304:     subtitle: 'Track customer Drug License & Form-9 expiry dates with automatic billing warnings',
+305:     keywords: ['drug license', 'license expiry', 'form 9', 'form9', 'pharmacy license', 'renewal alert', 'license alert', 'l2'],
+306:   },
+307:   reorder_planner: {
+308:     subtitle: 'Auto purchase order suggestions from sales speed, stock cover days & dead stock detection',
+309:     keywords: ['reorder', 'auto reorder', 'purchase plan', 'purchase planning', 'out of stock', 'stock cover', 'dead stock', 'fast moving', 'p3'],
+310:   },
+311:   returns_hub: {
+312:     subtitle: 'Mobile/PC return pickup (pending) -> Warehouse/Admin verify & auto-adjust into ERP stock & ledger',
+313:     keywords: ['sales return', 'return pickup', 'pending return', 'warehouse verify', 'expiry return', 'company return', 'credit note', 'debit note', 'srn', 'prn', 'damaged', 'k3'],
+314:   },
+315:   pdc_tracker: {
+316:     subtitle: 'Post-dated cheques received & issued with clearing alerts and bounce tracking',
+317:     keywords: ['pdc', 'cheque', 'post dated cheque', 'clearing date', 'bounced cheque', 'bank deposit', 'b3'],
+318:   },
+319:   aging_profit: {
+320:     subtitle: '30/60/90+ day overdue recovery aging with WhatsApp reminders & Area/Booker profitability',
+321:     keywords: ['aging', 'overdue', '30 60 90', 'recovery reminder', 'whatsapp reminder', 'route profit', 'area profit', 'booker profit', 'r7'],
+322:   },
+323:   compliance_log: {
+324:     subtitle: 'Cold-chain fridge temperature log (2–8°C alert) & narcotics/controlled drug register',
+325:     keywords: ['cold chain', 'fridge temp', 'temperature', 'vaccine', 'narcotics', 'controlled drug', 'compliance', 't3'],
+326:   },
+327:   batch_recall: {
+328:     subtitle: 'DRAP / company batch recall & quarantine hold with billing block and affected pharmacy trace',
+329:     keywords: ['batch recall', 'recall', 'quarantine', 'drap', 'block batch', 'quality hold', 'trace pharmacy', 'q3'],
+330:   },
+331:   damage_stock: {
+332:     subtitle: 'Quarantine damaged items (excluded from Sales Invoices) and process Damage Transfer Out / PRN / Disposal',
+333:     keywords: ['damage', 'damaged stock', 'damage transfer', 'transfer out', 'breakage', 'leakage', 'quarantine', 'd2'],
+334:   },
+335: =======
+336: >>>>>>> alharram/main
+337:   profit: {
+338:     subtitle: 'Profit & Loss calculator including Bonus Net Cost, Doctor % & net margin',
+---
+652:       'mod:sales_offers',
+653:       'mod:expiry_offers',
+654: <<<<<<< HEAD
+655:       'mod:short_expiry',
+656:       'mod:license_alerts',
+657:       'mod:reorder_planner',
+658:       'mod:returns_hub',
+659:       'mod:pdc_tracker',
+660:       'mod:aging_profit',
+661:       'mod:compliance_log',
+662:       'mod:batch_recall',
+663:       'mod:damage_stock',
+664: =======
+665: >>>>>>> alharram/main
+666:       'mod:procurement',
+667:       'mod:mr_targets',
+---
+
+### FILE: src/lib/rbac.ts
+113:     case 'sales_offers':
+114:     case 'expiry_offers':
+115: <<<<<<< HEAD
+116:     case 'short_expiry':
+117:     case 'license_alerts':
+118:     case 'reorder_planner':
+119:     case 'returns_hub':
+120:     case 'pdc_tracker':
+121:     case 'aging_profit':
+122:     case 'compliance_log':
+123:     case 'batch_recall':
+124:     case 'damage_stock':
+125: =======
+126: >>>>>>> alharram/main
+127:     case 'party_ledger':
+128:     case 'cash_receipt':
+---
+
+### FILE: src/lib/salesOffersService.ts
+386:       try {
+387:         currentPath = `${safePathBase} [isolated:offer_only]`;
+388: <<<<<<< HEAD
+389:         const fallbackOfferPayload: Record<string, unknown> = {
+390:           ...attempt.payload,
+391:           createdAt: serverTimestamp(),
+392:           updatedAt: serverTimestamp(),
+393:         };
+394:         await setDoc(doc(db, 'salesOffers', offerId), fallbackOfferPayload);
+395: =======
+396:         await setDoc(doc(db, 'salesOffers', offerId), attempt.payload);
+397: >>>>>>> alharram/main
+398:       } catch (offerOnlyErr) {
+399:         const allowedKeys = new Set([
+---
+423:           .filter(([, v]) => Array.isArray(v) && v.some((item) => typeof item !== 'string'))
+424:           .map(([k]) => k);
+425: <<<<<<< HEAD
+426:         const optStrLimits: Record<string, number> = {
+427:           customerId: 128,
+428:           customerCode: 40,
+429:           customerName: 140,
+430:           productId: 128,
+431:           productCode: 40,
+432:           productName: 140,
+433:           companyMailRef: 120,
+434:           validTo: 20,
+435:           usedQtyMonthKey: 10,
+436:           usedQtyDayKey: 20,
+437:           salesmanName: 120,
+438:           remarks: 400,
+439:           approvedBy: 128,
+440:           approvedByName: 100,
+441:           decisionDate: 20,
+442:           decisionNote: 300,
+443:         };
+444:         const badOptStrs = Object.entries(optStrLimits)
+445:           .filter(([k, max]) => k in p && (typeof p[k] !== 'string' || (p[k] as string).length > max))
+446:           .map(([k]) => `${k}:${typeof p[k]}(${typeof p[k] === 'string' ? (p[k] as string).length : String(p[k])})`);
+447:         const listLimits: Record<string, number> = {
+448:           customerIds: 150,
+449:           customerNames: 150,
+450:           productIds: 150,
+451:           productCodes: 150,
+452:           productNames: 150,
+453:           targetExpiries: 30,
+454:           targetBatches: 40,
+455:         };
+456:         const listSizes: Record<string, number> = {};
+457:         const badListLens: string[] = [];
+458:         for (const [k, max] of Object.entries(listLimits)) {
+459:           if (k in p) {
+460:             const arr = p[k];
+461:             const len = Array.isArray(arr) ? arr.length : -1;
+462:             listSizes[k] = len;
+463:             if (!Array.isArray(arr) || len > max || (len > 0 && typeof arr[0] !== 'string')) {
+464:               badListLens.push(`${k}=${len}`);
+465:             }
+466:           }
+467:         }
+468:         const idRe = /^[a-zA-Z0-9_-]+$/;
+469:         const offerNumRe = /^OFR-[0-9]{4}-[0-9]{4,}$/;
+470:         const predicates = {
+471:           offerIdOk: typeof offerId === 'string' && offerId.length > 0 && offerId.length <= 128 && idRe.test(offerId),
+472:           orgOk: p.orgId === 'atlas-hq',
+473:           offerNumOk:
+474:             typeof p.offerNumber === 'string' &&
+475:             p.offerNumber.length >= 7 &&
+476:             p.offerNumber.length <= 32 &&
+477:             offerNumRe.test(p.offerNumber),
+478:           titleOk: typeof p.title === 'string' && p.title.length >= 1 && p.title.length <= 140,
+479:           titleLen: typeof p.title === 'string' ? p.title.length : -1,
+480:           companyOk: typeof p.company === 'string' && p.company.length >= 1 && p.company.length <= 60,
+481:           companyLen: typeof p.company === 'string' ? p.company.length : -1,
+482:           validFrom: p.validFrom,
+483:           validFromOk: typeof p.validFrom === 'string' && p.validFrom.length >= 4 && p.validFrom.length <= 20,
+484:           validTo: p.validTo ?? null,
+485:           minQtyOk: typeof p.minQty === 'number' && p.minQty >= 1,
+486:           minQty: p.minQty,
+487:           bonusQty: p.bonusQty,
+488:           discountPctOk: typeof p.discountPct === 'number' && p.discountPct >= 0 && p.discountPct <= 100,
+489:           discountPct: p.discountPct,
+490:           flatDiscountAmount: p.flatDiscountAmount,
+491:           createdByOk:
+492:             typeof p.createdBy === 'string' &&
+493:             p.createdBy.length > 0 &&
+494:             p.createdBy.length <= 128 &&
+495:             idRe.test(p.createdBy),
+496:           createdByNameOk:
+497:             typeof p.createdByName === 'string' &&
+498:             p.createdByName.length >= 1 &&
+499:             p.createdByName.length <= 100,
+500:           createdByNameLen: typeof p.createdByName === 'string' ? p.createdByName.length : -1,
+501:           badOptStrs,
+502:           listSizes,
+503:           badListLens,
+504:         };
+505: =======
+506: >>>>>>> alharram/main
+507:         let tokEmail: string | null = null;
+508:         let tokVer: boolean | null = null;
+---
+530:             badNums,
+531:             badLists,
+532: <<<<<<< HEAD
+533:             predicates,
+534: =======
+535: >>>>>>> alharram/main
+536:             counterExists: attempt.counterExists,
+537:             err: offerOnlyErr instanceof Error ? offerOnlyErr.message : String(offerOnlyErr),
+---
+
+### FILE: src/lib/shortcuts.ts
+41:   sales_offers: 'O1',
+42:   expiry_offers: 'O2',
+43: <<<<<<< HEAD
+44:   short_expiry: 'O3',
+45:   license_alerts: 'L2',
+46:   reorder_planner: 'P3',
+47:   returns_hub: 'K3',
+48:   pdc_tracker: 'B3',
+49:   aging_profit: 'R7',
+50:   compliance_log: 'T3',
+51:   batch_recall: 'Q3',
+52:   damage_stock: 'D2',
+53: =======
+54: >>>>>>> alharram/main
+55:   finance: 'E1',
+56:   pdc_register: 'Q1',
+---
+
+### FILE: src/types/erp.ts
+48:   | 'sales_offers'
+49:   | 'expiry_offers'
+50: <<<<<<< HEAD
+51:   | 'short_expiry'
+52:   | 'license_alerts'
+53:   | 'reorder_planner'
+54:   | 'returns_hub'
+55:   | 'pdc_tracker'
+56:   | 'aging_profit'
+57:   | 'compliance_log'
+58:   | 'batch_recall'
+59:   | 'damage_stock';
+60: =======
+61:   | 'pdc_register'
+62:   | 'deep_accounting'
+63:   | 'hr_payroll_suite'
+64:   | 'fleet_compliance'
+65:   | 'followup_claims_sla'
+66:   | 'smart_analytics';
+67: >>>>>>> alharram/main
+68: 
+69: export type SalesmanType = 'Salesman' | 'Booker' | 'Both';
+---
+135:   { id: 'sales_offers', label: 'Sales Offers & Approvals', category: 'Operations' },
+136:   { id: 'expiry_offers', label: 'Expiry / Batch Offers', category: 'Operations' },
+137: <<<<<<< HEAD
+138:   { id: 'short_expiry', label: 'Expired / Short Expiry', category: 'Operations' },
+139:   { id: 'license_alerts', label: 'Drug License & Form-9 Alerts', category: 'Operations' },
+140:   { id: 'reorder_planner', label: 'Auto Reorder Suggestions', category: 'Operations' },
+141:   { id: 'returns_hub', label: 'Sales & Company Returns', category: 'Operations' },
+142:   { id: 'pdc_tracker', label: 'PDC / Cheque Tracker', category: 'Operations' },
+143:   { id: 'aging_profit', label: 'Overdue Aging & Route Profit', category: 'Reports' },
+144:   { id: 'compliance_log', label: 'Cold-Chain & Narcotics Log', category: 'Governance' },
+145:   { id: 'batch_recall', label: 'Batch Recall & Quarantine', category: 'Governance' },
+146:   { id: 'damage_stock', label: 'Damage Stock & Transfer Out', category: 'Operations' },
+147: =======
+148: >>>>>>> alharram/main
+149:   { id: 'profit', label: 'Profit & Loss (Bonus Net Cost)', category: 'Operations' },
+150:   { id: 'items', label: 'Item List (Code/TP/Cost/%)', category: 'Operations' },
+---
+535:   shortcutBindings?: string[];
+536:   ccvLabel?: CCVMenuLabel;
+537: <<<<<<< HEAD
+538:   periodLockDate?: string;
+539: =======
+540:   customDomain?: string;
+541: >>>>>>> alharram/main
+542:   updatedBy: string;
+543:   updatedAt?: unknown;
+---
+1382: }
+1383: 
+1384: <<<<<<< HEAD
+1385: export type PharmaReturnType = 'sales_return' | 'company_return';
+1386: export type PharmaReturnCondition = 'resaleable' | 'short_expiry' | 'expired' | 'damaged';
+1387: export type PharmaReturnStatus = 'pending' | 'approved' | 'settled' | 'rejected';
+1388: 
+1389: export interface PharmaReturn {
+1390:   id: string;
+1391:   orgId: typeof ORG_ID;
+1392:   returnNumber: string;
+1393:   returnType: PharmaReturnType;
+1394:   returnDate: string;
+1395:   company: string;
+1396:   partyName: string;
+1397:   partyCode?: string;
+1398:   prodCode: string;
+1399:   prodName: string;
+1400:   batchCode?: string;
+1401:   expiryDate?: string;
+1402:   qty: number;
+1403:   rate: number;
+1404:   totalAmount: number;
+1405:   condition: PharmaReturnCondition;
+1406:   status: PharmaReturnStatus;
+1407:   refNo?: string;
+1408:   remarks?: string;
+1409:   collectedByName?: string;
+1410:   verifiedQty?: number;
+1411:   approvedBy?: string;
+1412:   approvedByName?: string;
+1413:   approvedDate?: string;
+1414:   verificationNote?: string;
+1415:   erpAdjusted?: boolean;
+1416:   adjustedAt?: string;
+1417:   stockAdjustedQty?: number;
+1418:   stockBatchId?: string;
+1419:   ledgerNoteId?: string;
+1420:   addToStock?: boolean;
+1421:   postCreditNote?: boolean;
+1422:   matchStatus?: PharmaReturnMatchStatus;
+1423:   soldRefInvoice?: string;
+1424:   soldQtyRef?: number;
+1425:   requiresAdminApproval?: boolean;
+1426:   adminExceptionApproved?: boolean;
+1427:   adminApprovedBy?: string;
+1428:   adminApprovedByName?: string;
+1429:   adminApprovedAt?: string;
+1430:   exceptionReason?: string;
+1431:   createdBy: string;
+1432:   createdByName: string;
+1433:   createdAt?: unknown;
+1434:   updatedAt?: unknown;
+1435: }
+1436: 
+1437: export type PharmaReturnMatchStatus =
+1438:   | 'matched'
+1439:   | 'qty_exceeded'
+1440:   | 'batch_mismatch'
+1441:   | 'item_not_sold'
+1442:   | 'customer_no_history';
+1443: 
+1444: export type BatchRecallSeverity = 'critical_drap' | 'company_recall' | 'quality_hold';
+1445: export type BatchRecallStatus = 'active' | 'returned_to_company' | 'resolved';
+1446: 
+1447: export interface BatchRecall {
+1448:   id: string;
+1449:   orgId: typeof ORG_ID;
+1450:   recallNumber: string;
+1451:   recallDate: string;
+1452:   company: string;
+1453:   prodCode: string;
+1454:   prodName: string;
+1455:   batchCode: string;
+1456:   severity: BatchRecallSeverity;
+1457:   authorityRef?: string;
+1458:   reason: string;
+1459:   status: BatchRecallStatus;
+1460:   resolvedBy?: string;
+1461:   resolvedByName?: string;
+1462:   resolvedDate?: string;
+1463:   resolutionNote?: string;
+1464:   createdBy: string;
+1465:   createdByName: string;
+1466:   createdAt?: unknown;
+1467:   updatedAt?: unknown;
+1468: }
+1469: 
+1470: export type PdcDirection = 'received' | 'issued';
+1471: export type PdcStatus = 'pending' | 'deposited' | 'cleared' | 'bounced';
+1472: 
+1473: export interface PdcCheque {
+1474:   id: string;
+1475:   orgId: typeof ORG_ID;
+1476:   direction: PdcDirection;
+1477:   chequeNo: string;
+1478:   bankName: string;
+1479:   partyName: string;
+1480:   company?: string;
+1481:   issueDate: string;
+1482:   clearingDate: string;
+1483:   amount: number;
+1484:   status: PdcStatus;
+1485:   remarks?: string;
+1486:   createdBy: string;
+1487:   createdByName: string;
+1488:   createdAt?: unknown;
+1489:   updatedAt?: unknown;
+1490: }
+1491: 
+1492: export type ComplianceLogType = 'cold_chain' | 'narcotics';
+1493: 
+1494: export interface ComplianceLog {
+1495:   id: string;
+1496:   orgId: typeof ORG_ID;
+1497:   logType: ComplianceLogType;
+1498:   logDate: string;
+1499:   logTime?: string;
+1500:   unitOrItem: string;
+1501:   tempC?: number;
+1502:   inRange?: boolean;
+1503:   batchCode?: string;
+1504:   qty?: number;
+1505:   actionType?: 'receipt' | 'issue' | 'check' | 'alert';
+1506:   partyOrRef?: string;
+1507:   checkedBy: string;
+1508:   remarks?: string;
+1509:   createdBy: string;
+1510:   createdAt?: unknown;
+1511:   updatedAt?: unknown;
+1512: }
+1513: 
+1514: export type DamageReason =
+1515:   | 'breakage'
+1516:   | 'box_crushed'
+1517:   | 'moisture'
+1518:   | 'transport'
+1519:   | 'temp_excursion'
+1520:   | 'other';
+1521: 
+1522: export type DamageStatus = 'in_damage' | 'partial_out' | 'transferred_out' | 'disposed' | 'restored';
+1523: 
+1524: export type DamageTransferType = 'company_return' | 'quarantine_transfer' | 'disposal';
+1525: 
+1526: export interface DamagedStockEntry {
+1527:   id: string;
+1528:   orgId: typeof ORG_ID;
+1529:   damageNumber: string;
+1530:   damageDate: string;
+1531:   company: string;
+1532:   prodCode: string;
+1533:   prodName: string;
+1534:   batchCode: string;
+1535:   expiryDate?: string;
+1536:   qty: number;
+1537:   transferredQty: number;
+1538:   remainingQty: number;
+1539:   rate: number;
+1540:   totalValue: number;
+1541:   reason: DamageReason;
+1542:   status: DamageStatus;
+1543:   sourceStockBatchId?: string;
+1544:   sourceReturnId?: string;
+1545:   transferType?: DamageTransferType;
+1546:   transferTo?: string;
+1547:   transferRef?: string;
+1548:   transferDate?: string;
+1549:   receiverName?: string;
+1550:   receiverMobile?: string;
+1551:   signatureDataUrl?: string;
+1552:   receivingPhotoDataUrl?: string;
+1553:   remarks?: string;
+1554:   createdBy: string;
+1555:   createdByName: string;
+1556:   createdAt?: unknown;
+1557:   updatedAt?: unknown;
+1558: }
+1559: 
+1560: 
+1561: 
+1562: =======
+1563: >>>>>>> alharram/main
+---

@@ -47,6 +47,15 @@ export type ModuleId =
   | 'claim_settlements'
   | 'sales_offers'
   | 'expiry_offers'
+  | 'short_expiry'
+  | 'license_alerts'
+  | 'reorder_planner'
+  | 'returns_hub'
+  | 'pdc_tracker'
+  | 'aging_profit'
+  | 'compliance_log'
+  | 'batch_recall'
+  | 'damage_stock'
   | 'pdc_register'
   | 'deep_accounting'
   | 'hr_payroll_suite'
@@ -122,6 +131,15 @@ export const ALL_MODULES_META: Array<{ id: ModuleId; label: string; category: 'R
   { id: 'claim_settlements', label: 'Claim Settlement (Adjust / Stock)', category: 'Operations' },
   { id: 'sales_offers', label: 'Sales Offers & Approvals', category: 'Operations' },
   { id: 'expiry_offers', label: 'Expiry / Batch Offers', category: 'Operations' },
+  { id: 'short_expiry', label: 'Expired / Short Expiry', category: 'Operations' },
+  { id: 'license_alerts', label: 'Drug License & Form-9 Alerts', category: 'Operations' },
+  { id: 'reorder_planner', label: 'Auto Reorder Suggestions', category: 'Operations' },
+  { id: 'returns_hub', label: 'Sales & Company Returns', category: 'Operations' },
+  { id: 'pdc_tracker', label: 'PDC / Cheque Tracker', category: 'Operations' },
+  { id: 'aging_profit', label: 'Overdue Aging & Route Profit', category: 'Reports' },
+  { id: 'compliance_log', label: 'Cold-Chain & Narcotics Log', category: 'Governance' },
+  { id: 'batch_recall', label: 'Batch Recall & Quarantine', category: 'Governance' },
+  { id: 'damage_stock', label: 'Damage Stock & Transfer Out', category: 'Operations' },
   { id: 'profit', label: 'Profit & Loss (Bonus Net Cost)', category: 'Operations' },
   { id: 'items', label: 'Item List (Code/TP/Cost/%)', category: 'Operations' },
   { id: 'sales', label: 'Sales & Invoices (Admin Only)', category: 'Operations' },
@@ -265,6 +283,8 @@ export interface Customer {
   settlementPartyId?: string;
   settlementPartyCode?: string;
   settlementPartyName?: string;
+  cashOnly?: boolean;
+  cashOnlyReason?: string;
   createdBy: string;
   createdAt?: unknown;
   updatedAt?: unknown;
@@ -508,6 +528,7 @@ export interface OrgSettings {
   itemGroupMappings?: string[];
   shortcutBindings?: string[];
   ccvLabel?: CCVMenuLabel;
+  periodLockDate?: string;
   customDomain?: string;
   updatedBy: string;
   updatedAt?: unknown;
@@ -676,6 +697,28 @@ export interface CashBookEntry {
   notes?: string;
   createdBy: string;
   createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface DailyCashClosing {
+  id: string;
+  orgId: typeof ORG_ID;
+  closingDate: string;
+  openingCash: number;
+  cashIn: number;
+  cashOut: number;
+  expectedClosingCash: number;
+  countedCash: number;
+  variance: number;
+  denominations: string;
+  status: 'closed' | 'reopened';
+  notes?: string;
+  closedBy: string;
+  closedByName: string;
+  closedAt?: unknown;
+  reopenedBy?: string;
+  reopenedByName?: string;
+  reopenedAt?: unknown;
   updatedAt?: unknown;
 }
 
@@ -1057,6 +1100,8 @@ export interface CCVHandoverInfo {
   receiverType: 'salesman' | 'staff' | 'custom';
   receiverMobile?: string;
   signatureDataUrl?: string;
+  receivingPhotoDataUrl?: string;
+  receivingProofType?: 'signature' | 'photo' | 'both' | 'otp' | 'none';
   otpCode?: string;
   handoverAt: string;
   handedOverByUid: string;
@@ -1326,4 +1371,181 @@ export interface SalesOffer {
   createdAt?: unknown;
   updatedAt?: unknown;
 }
+
+export type PharmaReturnType = 'sales_return' | 'company_return';
+export type PharmaReturnCondition = 'resaleable' | 'short_expiry' | 'expired' | 'damaged';
+export type PharmaReturnStatus = 'pending' | 'approved' | 'settled' | 'rejected';
+
+export interface PharmaReturn {
+  id: string;
+  orgId: typeof ORG_ID;
+  returnNumber: string;
+  returnType: PharmaReturnType;
+  returnDate: string;
+  company: string;
+  partyName: string;
+  partyCode?: string;
+  prodCode: string;
+  prodName: string;
+  batchCode?: string;
+  expiryDate?: string;
+  qty: number;
+  rate: number;
+  totalAmount: number;
+  condition: PharmaReturnCondition;
+  status: PharmaReturnStatus;
+  refNo?: string;
+  remarks?: string;
+  collectedByName?: string;
+  verifiedQty?: number;
+  approvedBy?: string;
+  approvedByName?: string;
+  approvedDate?: string;
+  verificationNote?: string;
+  erpAdjusted?: boolean;
+  adjustedAt?: string;
+  stockAdjustedQty?: number;
+  stockBatchId?: string;
+  ledgerNoteId?: string;
+  addToStock?: boolean;
+  postCreditNote?: boolean;
+  matchStatus?: PharmaReturnMatchStatus;
+  soldRefInvoice?: string;
+  soldQtyRef?: number;
+  requiresAdminApproval?: boolean;
+  adminExceptionApproved?: boolean;
+  adminApprovedBy?: string;
+  adminApprovedByName?: string;
+  adminApprovedAt?: string;
+  exceptionReason?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type PharmaReturnMatchStatus =
+  | 'matched'
+  | 'qty_exceeded'
+  | 'batch_mismatch'
+  | 'item_not_sold'
+  | 'customer_no_history';
+
+export type BatchRecallSeverity = 'critical_drap' | 'company_recall' | 'quality_hold';
+export type BatchRecallStatus = 'active' | 'returned_to_company' | 'resolved';
+
+export interface BatchRecall {
+  id: string;
+  orgId: typeof ORG_ID;
+  recallNumber: string;
+  recallDate: string;
+  company: string;
+  prodCode: string;
+  prodName: string;
+  batchCode: string;
+  severity: BatchRecallSeverity;
+  authorityRef?: string;
+  reason: string;
+  status: BatchRecallStatus;
+  resolvedBy?: string;
+  resolvedByName?: string;
+  resolvedDate?: string;
+  resolutionNote?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type PdcDirection = 'received' | 'issued';
+export type PdcStatus = 'pending' | 'deposited' | 'cleared' | 'bounced';
+
+export interface PdcCheque {
+  id: string;
+  orgId: typeof ORG_ID;
+  direction: PdcDirection;
+  chequeNo: string;
+  bankName: string;
+  partyName: string;
+  company?: string;
+  issueDate: string;
+  clearingDate: string;
+  amount: number;
+  status: PdcStatus;
+  remarks?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type ComplianceLogType = 'cold_chain' | 'narcotics';
+
+export interface ComplianceLog {
+  id: string;
+  orgId: typeof ORG_ID;
+  logType: ComplianceLogType;
+  logDate: string;
+  logTime?: string;
+  unitOrItem: string;
+  tempC?: number;
+  inRange?: boolean;
+  batchCode?: string;
+  qty?: number;
+  actionType?: 'receipt' | 'issue' | 'check' | 'alert';
+  partyOrRef?: string;
+  checkedBy: string;
+  remarks?: string;
+  createdBy: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export type DamageReason =
+  | 'breakage'
+  | 'box_crushed'
+  | 'moisture'
+  | 'transport'
+  | 'temp_excursion'
+  | 'other';
+
+export type DamageStatus = 'in_damage' | 'partial_out' | 'transferred_out' | 'disposed' | 'restored';
+
+export type DamageTransferType = 'company_return' | 'quarantine_transfer' | 'disposal';
+
+export interface DamagedStockEntry {
+  id: string;
+  orgId: typeof ORG_ID;
+  damageNumber: string;
+  damageDate: string;
+  company: string;
+  prodCode: string;
+  prodName: string;
+  batchCode: string;
+  expiryDate?: string;
+  qty: number;
+  transferredQty: number;
+  remainingQty: number;
+  rate: number;
+  totalValue: number;
+  reason: DamageReason;
+  status: DamageStatus;
+  sourceStockBatchId?: string;
+  sourceReturnId?: string;
+  transferType?: DamageTransferType;
+  transferTo?: string;
+  transferRef?: string;
+  transferDate?: string;
+  receiverName?: string;
+  receiverMobile?: string;
+  signatureDataUrl?: string;
+  receivingPhotoDataUrl?: string;
+  remarks?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+
 

@@ -300,7 +300,7 @@ export async function createCCV(actor: ActorContext, input: CreateCCVInput): Pro
 
       tx.set(doc(db, 'ccvs', ccvId), ccvPayload);
 
-      // 4. Create strict 1-invoice-1-CCV DB lock docs + additive invoice.ccv link if manual invoice (Admin only)
+      // 4. Create strict 1-invoice-1-CCV DB lock docs (invoice.ccv is written only when CCV is closed/Handed Over)
       for (let i = 0; i < cleanInvoices.length; i += 1) {
         const inv = cleanInvoices[i];
         const lockDocPayload: Record<string, unknown> = {
@@ -318,13 +318,6 @@ export async function createCCV(actor: ActorContext, input: CreateCCVInput): Pro
         };
         if (inv.invoiceId) lockDocPayload.invoiceId = inv.invoiceId;
         tx.set(lockRefs[i], lockDocPayload);
-
-        if (actor.role === 'admin' && inv.source === 'manual_invoice' && inv.invoiceId) {
-          tx.update(doc(db, 'invoices', inv.invoiceId), {
-            ccv: ccvNumber,
-            updatedAt: serverTimestamp(),
-          });
-        }
       }
 
       // 5. Warehouse notification log when generated or sent to warehouse
@@ -616,15 +609,6 @@ export async function updateCCVDetails(
           };
           if (inv.invoiceId) lockPayload.invoiceId = inv.invoiceId;
           tx.set(ref, lockPayload);
-          if (
-            !oldLockIds.has(inv.lockId) &&
-            actor.role === 'admin' &&
-            inv.source === 'manual_invoice' &&
-            inv.invoiceId &&
-            existingManualInvSet.has(inv.invoiceId)
-          ) {
-            tx.update(doc(db, 'invoices', inv.invoiceId), { ccv: liveCcv.ccvNumber, updatedAt: serverTimestamp() });
-          }
         }
       }
 
@@ -923,6 +907,8 @@ export async function handoverCCV(
     receiverType: 'salesman' | 'staff' | 'custom';
     receiverMobile?: string;
     signatureDataUrl?: string;
+    receivingPhotoDataUrl?: string;
+    receivingProofType?: 'signature' | 'photo' | 'both' | 'otp' | 'none';
     otpCode?: string;
     remarks?: string;
   },
@@ -962,11 +948,32 @@ export async function handoverCCV(
     handoverInfo.receiverMobile = clampText(handoverInput.receiverMobile, 40);
   }
   if (handoverInput.signatureDataUrl?.trim()) {
-    handoverInfo.signatureDataUrl = handoverInput.signatureDataUrl.slice(0, 88000);
+    const sig = handoverInput.signatureDataUrl.trim();
+    if (/^data:image\/(jpeg|jpg|png|webp);base64,/.test(sig) && sig.length <= 88000) {
+      handoverInfo.signatureDataUrl = sig;
+    }
+  }
+  if (handoverInput.receivingPhotoDataUrl?.trim()) {
+    const photo = handoverInput.receivingPhotoDataUrl.trim();
+    if (/^data:image\/(jpeg|jpg|png|webp);base64,/.test(photo) && photo.length <= 155000) {
+      handoverInfo.receivingPhotoDataUrl = photo;
+    }
   }
   if (handoverInput.otpCode?.trim()) {
     handoverInfo.otpCode = clampText(handoverInput.otpCode, 16);
   }
+  const hasSig = Boolean(handoverInfo.signatureDataUrl);
+  const hasPhoto = Boolean(handoverInfo.receivingPhotoDataUrl);
+  handoverInfo.receivingProofType =
+    hasSig && hasPhoto
+      ? 'both'
+      : hasSig
+      ? 'signature'
+      : hasPhoto
+      ? 'photo'
+      : handoverInfo.otpCode
+      ? 'otp'
+      : 'none';
   if (handoverInput.remarks?.trim()) {
     handoverInfo.remarks = clampText(handoverInput.remarks, 300);
   }
@@ -978,7 +985,7 @@ export async function handoverCCV(
     actorName: actor.displayName,
     actorRole: actor.role,
     at: nowIso,
-    details: `Handed Over to ${handoverInfo.receiverName}${handoverInfo.receiverMobile ? ` (${handoverInfo.receiverMobile})` : ''}; CCV locked.`,
+    details: `Handed Over to ${handoverInfo.receiverName}${handoverInfo.receiverMobile ? ` (${handoverInfo.receiverMobile})` : ''} [Proof: ${handoverInfo.receivingProofType}]; CCV locked.`,
   };
 
   let updated!: CCVDocument;
@@ -993,10 +1000,27 @@ export async function handoverCCV(
         throw new Error(`${live.ccvNumber} is already ${live.status}.`);
       }
 
-      const lockRefs = (live.invoices || []).map((inv) =>
+      const invoicesList = live.invoices || [];
+      const lockRefs = invoicesList.map((inv) =>
         doc(db, 'ccvInvoiceLocks', inv.lockId || makeCcvLockDocId(inv.invoiceKey))
       );
       const lockSnaps = await Promise.all(lockRefs.map((ref) => tx.get(ref)));
+      const manualInvIds =
+        actor.role === 'admin'
+          ? Array.from(
+              new Set(
+                invoicesList
+                  .filter((inv) => inv.source === 'manual_invoice' && Boolean(inv.invoiceId))
+                  .map((inv) => inv.invoiceId as string)
+              )
+            )
+          : [];
+      const manualInvSnaps = await Promise.all(
+        manualInvIds.map((id) => tx.get(doc(db, 'invoices', id)))
+      );
+      const existingManualInvSet = new Set(
+        manualInvSnaps.filter((s) => s.exists()).map((s) => s.id)
+      );
 
       const nextAudit = [...(live.auditTrail || []), auditEntry].slice(-200);
       tx.update(ccvRef, {
@@ -1007,7 +1031,6 @@ export async function handoverCCV(
         updatedAt: serverTimestamp(),
       });
 
-      const invoicesList = live.invoices || [];
       for (let i = 0; i < invoicesList.length; i += 1) {
         const inv = invoicesList[i];
         const lockRef = lockRefs[i];
@@ -1032,6 +1055,17 @@ export async function handoverCCV(
           };
           if (inv.invoiceId) lockPayload.invoiceId = inv.invoiceId;
           tx.set(lockRef, lockPayload);
+        }
+        if (
+          actor.role === 'admin' &&
+          inv.source === 'manual_invoice' &&
+          inv.invoiceId &&
+          existingManualInvSet.has(inv.invoiceId)
+        ) {
+          tx.update(doc(db, 'invoices', inv.invoiceId), {
+            ccv: live.ccvNumber,
+            updatedAt: serverTimestamp(),
+          });
         }
       }
 
@@ -1242,10 +1276,27 @@ export async function reopenCCV(
         throw new Error(`${live.ccvNumber} is not currently locked.`);
       }
 
-      const lockRefs = (live.invoices || []).map((inv) =>
+      const invoicesList = live.invoices || [];
+      const lockRefs = invoicesList.map((inv) =>
         doc(db, 'ccvInvoiceLocks', inv.lockId || makeCcvLockDocId(inv.invoiceKey))
       );
       const lockSnaps = await Promise.all(lockRefs.map((ref) => tx.get(ref)));
+      const manualInvIds =
+        actor.role === 'admin'
+          ? Array.from(
+              new Set(
+                invoicesList
+                  .filter((inv) => inv.source === 'manual_invoice' && Boolean(inv.invoiceId))
+                  .map((inv) => inv.invoiceId as string)
+              )
+            )
+          : [];
+      const manualInvSnaps = await Promise.all(
+        manualInvIds.map((id) => tx.get(doc(db, 'invoices', id)))
+      );
+      const existingManualInvSet = new Set(
+        manualInvSnaps.filter((s) => s.exists()).map((s) => s.id)
+      );
 
       const nextAudit = [...(live.auditTrail || []), auditEntry].slice(-200);
       tx.update(ccvRef, {
@@ -1258,7 +1309,6 @@ export async function reopenCCV(
         updatedAt: serverTimestamp(),
       });
 
-      const invoicesList = live.invoices || [];
       for (let i = 0; i < invoicesList.length; i += 1) {
         const inv = invoicesList[i];
         const lockRef = lockRefs[i];
@@ -1283,6 +1333,17 @@ export async function reopenCCV(
           };
           if (inv.invoiceId) lockPayload.invoiceId = inv.invoiceId;
           tx.set(lockRef, lockPayload);
+        }
+        if (
+          actor.role === 'admin' &&
+          inv.source === 'manual_invoice' &&
+          inv.invoiceId &&
+          existingManualInvSet.has(inv.invoiceId)
+        ) {
+          tx.update(doc(db, 'invoices', inv.invoiceId), {
+            ccv: '',
+            updatedAt: serverTimestamp(),
+          });
         }
       }
 

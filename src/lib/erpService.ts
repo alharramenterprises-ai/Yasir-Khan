@@ -31,6 +31,7 @@ import {
   CCVPermissionKey,
   Customer,
   CustomerTarget,
+  DailyCashClosing,
   DistributionSale,
   Expense,
   ExpenseCategory,
@@ -220,6 +221,7 @@ export async function saveOrgSettings(
     itemGroupMappings?: string[];
     shortcutBindings?: string[];
     ccvLabel?: CCVMenuLabel;
+    periodLockDate?: string;
     customDomain?: string;
   }
 ): Promise<void> {
@@ -263,6 +265,16 @@ export async function saveOrgSettings(
     const nextCcvLabel = input.ccvLabel ?? existingData.ccvLabel;
     if (nextCcvLabel === 'CCV' || nextCcvLabel === 'Summary' || nextCcvLabel === 'DC') {
       payload.ccvLabel = nextCcvLabel;
+    }
+    if (input.periodLockDate !== undefined) {
+      const cleanLock = clampText(input.periodLockDate.trim(), 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(cleanLock)) {
+        payload.periodLockDate = cleanLock;
+      } else if (existing.exists()) {
+        payload.periodLockDate = deleteField();
+      }
+    } else if (typeof existingData.periodLockDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(existingData.periodLockDate)) {
+      payload.periodLockDate = existingData.periodLockDate;
     }
     if (input.customDomain !== undefined) {
       const cleanDomain = normalizeDomainInput(input.customDomain);
@@ -613,6 +625,8 @@ export async function saveCustomer(
     settlementPartyId?: string;
     settlementPartyCode?: string;
     settlementPartyName?: string;
+    cashOnly?: boolean;
+    cashOnlyReason?: string;
   }
 ): Promise<string> {
   const id = input.id || (input.presetId ? safeDocKey(input.presetId) : makeDocId('cust'));
@@ -653,6 +667,8 @@ export async function saveCustomer(
         settlementPartyId: accountOn === 'fake' && input.settlementPartyId?.trim() ? safeDocKey(input.settlementPartyId) : undefined,
         settlementPartyCode: accountOn === 'fake' && input.settlementPartyCode?.trim() ? clampText(input.settlementPartyCode, 40) : undefined,
         settlementPartyName: accountOn === 'fake' && input.settlementPartyName?.trim() ? clampText(input.settlementPartyName, 140) : undefined,
+        cashOnly: input.cashOnly === true ? true : input.cashOnly === false ? false : undefined,
+        cashOnlyReason: input.cashOnly && input.cashOnlyReason?.trim() ? clampText(input.cashOnlyReason, 200) : undefined,
       },
     });
   };
@@ -704,6 +720,20 @@ export async function saveCustomer(
       baseData.settlementPartyId = deleteField();
       baseData.settlementPartyCode = deleteField();
       baseData.settlementPartyName = deleteField();
+    }
+
+    if (input.cashOnly === true) {
+      baseData.cashOnly = true;
+      if (input.cashOnlyReason?.trim()) {
+        baseData.cashOnlyReason = clampText(input.cashOnlyReason, 200);
+      } else if (isUpdate) {
+        baseData.cashOnlyReason = deleteField();
+      }
+    } else if (input.cashOnly === false) {
+      baseData.cashOnly = false;
+      if (isUpdate) {
+        baseData.cashOnlyReason = deleteField();
+      }
     }
 
     if (isUpdate) {
@@ -4642,6 +4672,107 @@ export async function deleteCashBookEntry(actor: ActorContext, entry: CashBookEn
   }
 }
 
+export async function fetchDailyCashClosings(): Promise<DailyCashClosing[]> {
+  const path = 'dailyCashClosings';
+  try {
+    const q = query(collection(db, 'dailyCashClosings'), where('orgId', '==', ORG_ID), limit(366));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<DailyCashClosing, 'id'>) }))
+      .sort((a, b) => (b.closingDate || '').localeCompare(a.closingDate || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveDailyCashClosing(
+  actor: ActorContext,
+  input: {
+    closingDate: string;
+    openingCash: number;
+    cashIn: number;
+    cashOut: number;
+    expectedClosingCash: number;
+    countedCash: number;
+    variance: number;
+    denominations: string;
+    notes?: string;
+  }
+): Promise<string> {
+  const closingDate = clampText(input.closingDate, 10);
+  const id = `close_${closingDate.replace(/[^0-9]/g, '_')}`;
+  const path = `dailyCashClosings/${id}`;
+  try {
+    const ref = doc(db, 'dailyCashClosings', id);
+    const snap = await getDoc(ref);
+    const cleanPayload: Record<string, unknown> = {
+      orgId: ORG_ID,
+      closingDate,
+      openingCash: Number(input.openingCash) || 0,
+      cashIn: Math.max(0, Number(input.cashIn) || 0),
+      cashOut: Math.max(0, Number(input.cashOut) || 0),
+      expectedClosingCash: Number(input.expectedClosingCash) || 0,
+      countedCash: Math.max(0, Number(input.countedCash) || 0),
+      variance: Number(input.variance) || 0,
+      denominations: clampText(input.denominations, 300) || '{}',
+      status: 'closed',
+      closedBy: actor.uid,
+      closedByName: clampText(actor.displayName, 100) || 'Manager',
+      closedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (input.notes?.trim()) {
+      cleanPayload.notes = clampText(input.notes.trim(), 300);
+    }
+    if (snap.exists()) {
+      await updateDoc(ref, cleanPayload);
+    } else {
+      await setDoc(ref, cleanPayload);
+    }
+    await logAudit(
+      actor,
+      'CLOSE_DAILY_CASH',
+      'Cash Book',
+      id,
+      `Closed cash for ${closingDate} (Counted ${input.countedCash}, Expected ${input.expectedClosingCash}, Diff ${input.variance})`
+    );
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function reopenDailyCashClosing(
+  actor: ActorContext,
+  closing: DailyCashClosing,
+  reason?: string
+): Promise<void> {
+  const path = `dailyCashClosings/${closing.id}`;
+  try {
+    const ref = doc(db, 'dailyCashClosings', closing.id);
+    const updatePayload: Record<string, unknown> = {
+      status: 'reopened',
+      reopenedBy: actor.uid,
+      reopenedByName: clampText(actor.displayName, 100) || 'Manager',
+      reopenedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (reason?.trim()) {
+      updatePayload.notes = clampText(reason.trim(), 300);
+    }
+    await updateDoc(ref, updatePayload);
+    await logAudit(
+      actor,
+      'REOPEN_DAILY_CASH',
+      'Cash Book',
+      closing.id,
+      `Reopened daily cash closing for ${closing.closingDate}${reason?.trim() ? ` — ${reason.trim()}` : ''}`
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Company Bank Accounts (Payment Out bank selection & Bank Ledgers)
 // ---------------------------------------------------------------------------
@@ -5602,7 +5733,6 @@ export async function convertBookerOrderToInvoice(
 
   const invoiceId = await createInvoiceWithItems(actor, {
     invoicePrefix: invoicePrefix || 'INV',
-    ccv: order.orderNumber.replace('BK-', ''),
     customer,
     bookerName: order.bookerName || resolvedSalesman,
     salesmanName: resolvedSalesman,
@@ -6943,6 +7073,8 @@ export async function flushOfflineOutbox(
           settlementPartyId: p.settlementPartyId,
           settlementPartyCode: p.settlementPartyCode,
           settlementPartyName: p.settlementPartyName,
+          cashOnly: p.cashOnly,
+          cashOnlyReason: p.cashOnlyReason,
         });
       } else if (item.kind === 'create_invoice') {
         const p = item.payload;

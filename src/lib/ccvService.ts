@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDocFromServer,
   getDocs,
   limit,
   query,
@@ -1103,15 +1104,18 @@ export async function handoverCCV(
     return txUpdated;
   };
 
-  const buildHandoverDiag = (stage: string): string => {
-    const sigMatch = handoverInfo.signatureDataUrl?.match(/^data:image\/([a-z]+);base64,/);
+  const buildHandoverDiag = async (stage: string): Promise<string> => {
+    const sigVal = handoverInfo.signatureDataUrl || '';
+    const sigMatch = sigVal.match(/^data:image\/([a-z]+);base64,/);
+    const sigBadChar = hasSig ? !/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(sigVal) : false;
     const sigInfo = hasSig
-      ? `${sigMatch?.[1] || 'img'}/${handoverInfo.signatureDataUrl?.length || 0}`
+      ? `${sigMatch?.[1] || 'img'}/${sigVal.length}${sigBadChar ? '/badchar' : ''}`
       : 'no';
     const manualInvCount = (ccv.invoices || []).filter(
       (inv) => inv.source === 'manual_invoice' && Boolean(inv.invoiceId)
     ).length;
-    return [
+
+    const parts = [
       `stage=${stage}`,
       `status=${ccv.status}`,
       `role=${actor.role}`,
@@ -1119,9 +1123,80 @@ export async function handoverCCV(
       `sig=${sigInfo}`,
       `photo=${hasPhoto}`,
       `otp=${Boolean(handoverInfo.otpCode)}`,
+      `rnLen=${handoverInfo.receiverName.length}`,
+      `rmLen=${handoverInfo.receiverMobile?.length || 0}`,
+      `hnLen=${handoverInfo.handedOverByName.length}`,
+      `remLen=${handoverInfo.remarks?.length || 0}`,
       `locks=${ccv.invoices?.length || 0}`,
       `manualInv=${manualInvCount}`,
-    ].join(', ');
+    ];
+
+    try {
+      const allowedCcvKeys = new Set([
+        'orgId', 'ccvNumber', 'year', 'sequence', 'ccvDate', 'area', 'salesmanId', 'salesmanCode',
+        'salesmanName', 'remarks', 'status', 'isLocked', 'invoices', 'invoiceCount', 'totalAmount',
+        'totalUnits', 'totalBonus', 'handover', 'sentToWarehouseAt', 'deliveredToWarehouseAt',
+        'seenByWarehouseAt', 'receivedAt', 'pickingStartedAt', 'readyAt', 'cancelledAt',
+        'cancelledBy', 'cancellationReason', 'reopenedAt', 'reopenedBy', 'reopenReason',
+        'auditTrail', 'createdBy', 'createdByName', 'createdAt', 'updatedAt',
+      ]);
+      const allowedLockKeys = new Set([
+        'orgId', 'invoiceKey', 'invoiceNo', 'source', 'invoiceId', 'ccvId', 'ccvNumber',
+        'ccvStatus', 'lockedByUid', 'lockedAt', 'createdAt', 'updatedAt',
+      ]);
+      const [liveCcvSnap, userSnap, tokenRes] = await Promise.all([
+        getDocFromServer(doc(db, 'ccvs', ccv.id)),
+        getDocFromServer(doc(db, 'users', effectiveUid)),
+        auth.currentUser?.getIdTokenResult(false) || Promise.resolve(null),
+      ]);
+      if (tokenRes) {
+        parts.push(`tokVerified=${Boolean(tokenRes.claims.email_verified)}`);
+        parts.push(`tokEmail=${String(tokenRes.claims.email || 'none')}`);
+      }
+      if (liveCcvSnap.exists()) {
+        const ld = liveCcvSnap.data();
+        const extraCcv = Object.keys(ld).filter((k) => !allowedCcvKeys.has(k));
+        parts.push(`liveStatus=${String(ld.status)}`);
+        parts.push(`liveLocked=${Boolean(ld.isLocked)}`);
+        parts.push(`liveAudit=${Array.isArray(ld.auditTrail) ? ld.auditTrail.length : -1}`);
+        parts.push(`liveHasTs=${Boolean(ld.createdAt && typeof (ld.createdAt as { toMillis?: unknown }).toMillis === 'function')}`);
+        parts.push(`extraCcv=${extraCcv.length ? extraCcv.join('+') : 'none'}`);
+        const liveInvs = Array.isArray(ld.invoices) ? (ld.invoices as Array<{ lockId?: string; invoiceKey: string }>) : [];
+        const lockIssues: string[] = [];
+        const lockSnaps = await Promise.all(
+          liveInvs.map((inv) =>
+            getDocFromServer(doc(db, 'ccvInvoiceLocks', inv.lockId || makeCcvLockDocId(inv.invoiceKey)))
+          )
+        );
+        for (let i = 0; i < lockSnaps.length; i += 1) {
+          const ls = lockSnaps[i];
+          if (!ls.exists()) {
+            lockIssues.push(`L${i}:missing`);
+          } else {
+            const lk = ls.data();
+            const extraLk = Object.keys(lk).filter((k) => !allowedLockKeys.has(k));
+            if (extraLk.length) lockIssues.push(`L${i}:extra(${extraLk.join('+')})`);
+            if (lk.ccvId !== ccv.id) lockIssues.push(`L${i}:ccvIdMismatch`);
+            if (lk.orgId !== ORG_ID) lockIssues.push(`L${i}:org(${String(lk.orgId)})`);
+          }
+        }
+        parts.push(`lockIssues=${lockIssues.length ? lockIssues.join('|') : 'none'}`);
+      } else {
+        parts.push('liveCcv=missing');
+      }
+      if (userSnap.exists()) {
+        const ud = userSnap.data();
+        parts.push(`uRole=${String(ud.role)}`);
+        parts.push(`uStatus=${String(ud.status)}`);
+        parts.push(`uCcvPerms=${Array.isArray(ud.ccvPermissions) ? ud.ccvPermissions.join('+') : 'none'}`);
+      } else {
+        parts.push('userDoc=missing');
+      }
+    } catch (diagErr) {
+      parts.push(`diagErr=${diagErr instanceof Error ? diagErr.message.slice(0, 60) : 'err'}`);
+    }
+
+    return parts.join(', ');
   };
 
   try {
@@ -1150,13 +1225,13 @@ export async function handoverCCV(
             return await runHandoverTx(legacyHandover, true);
           } catch (finalError) {
             const wrapped = isFirestorePermissionDenied(finalError)
-              ? new Error(`Missing or insufficient permissions. [${buildHandoverDiag('legacy_no_inv_mirror')}]`)
+              ? new Error(`Missing or insufficient permissions. [${await buildHandoverDiag('legacy_no_inv_mirror')}]`)
               : finalError;
             handleFirestoreError(wrapped, OperationType.UPDATE, `ccvs/${ccv.id}`);
           }
         }
         const wrappedRetry = isFirestorePermissionDenied(retryError)
-          ? new Error(`Missing or insufficient permissions. [${buildHandoverDiag('legacy_with_inv_mirror')}]`)
+          ? new Error(`Missing or insufficient permissions. [${await buildHandoverDiag('legacy_with_inv_mirror')}]`)
           : retryError;
         handleFirestoreError(wrappedRetry, OperationType.UPDATE, `ccvs/${ccv.id}`);
       }

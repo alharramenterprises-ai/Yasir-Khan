@@ -1130,7 +1130,7 @@ export async function handoverCCV(
     if (isFirestorePermissionDenied(error)) {
       if (hasPhoto) {
         throw new Error(
-          'Signed Page Photo save karne ke liye Firebase Console me latest firestore.rules publish karna zaroori hai. Abhi Signature ya OTP se handover karein, ya project owner se rules publish karwayein.'
+          'Signed Page Photo save karne ke liye Firebase Console me latest firestore.rules publish karna zaroori hai. Abhi Signature se handover karein, ya project owner se rules publish karwayein.'
         );
       }
 

@@ -915,12 +915,6 @@ async function createServer() {
       syncedBy: caller.uid,
     };
     saveState(state);
-    broadcastLiveEvent({
-      module: 'workspace',
-      action: 'workspace.sync',
-      actorUid: caller.uid,
-      actorName: caller.displayName,
-    });
     res.json({ synced: true, pendingCount: state.pendingMutations.length });
   });
 

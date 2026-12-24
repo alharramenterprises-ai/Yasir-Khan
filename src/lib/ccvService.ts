@@ -936,12 +936,13 @@ export async function handoverCCV(
 
   if (!auth.currentUser) throw new Error('Sign in online to complete CCV handover.');
 
+  const effectiveUid = auth.currentUser.uid;
   const nowIso = new Date().toISOString();
   const handoverInfo: CCVHandoverInfo = {
     receiverName: clampText(handoverInput.receiverName, 120),
     receiverType: handoverInput.receiverType,
     handoverAt: nowIso,
-    handedOverByUid: actor.uid,
+    handedOverByUid: effectiveUid,
     handedOverByName: clampText(actor.displayName, 100) || 'Staff',
   };
   if (handoverInput.receiverMobile?.trim()) {
@@ -981,16 +982,26 @@ export async function handoverCCV(
   const auditEntry: CCVAuditEntry = {
     id: makeCcvDocId('aud'),
     action: 'handover',
-    actorUid: actor.uid,
+    actorUid: effectiveUid,
     actorName: actor.displayName,
     actorRole: actor.role,
     at: nowIso,
     details: `Handed Over to ${handoverInfo.receiverName}${handoverInfo.receiverMobile ? ` (${handoverInfo.receiverMobile})` : ''} [Proof: ${handoverInfo.receivingProofType}]; CCV locked.`,
   };
 
-  let updated!: CCVDocument;
+  const isFirestorePermissionDenied = (error: unknown): boolean => {
+    if (!error || typeof error !== 'object') return false;
+    const code = (error as { code?: unknown }).code;
+    if (code === 'permission-denied') return true;
+    const msg = error instanceof Error ? error.message : String(error);
+    return msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied');
+  };
 
-  try {
+  const runHandoverTx = async (
+    payloadHandover: CCVHandoverInfo,
+    skipInvoiceCcvMirror: boolean
+  ): Promise<CCVDocument> => {
+    let txUpdated!: CCVDocument;
     await runTransaction(db, async (tx) => {
       const ccvRef = doc(db, 'ccvs', ccv.id);
       const snap = await tx.get(ccvRef);
@@ -1005,16 +1016,16 @@ export async function handoverCCV(
         doc(db, 'ccvInvoiceLocks', inv.lockId || makeCcvLockDocId(inv.invoiceKey))
       );
       const lockSnaps = await Promise.all(lockRefs.map((ref) => tx.get(ref)));
-      const manualInvIds =
-        actor.role === 'admin'
-          ? Array.from(
-              new Set(
-                invoicesList
-                  .filter((inv) => inv.source === 'manual_invoice' && Boolean(inv.invoiceId))
-                  .map((inv) => inv.invoiceId as string)
-              )
+      const shouldMirrorInvoices = actor.role === 'admin' && !skipInvoiceCcvMirror;
+      const manualInvIds = shouldMirrorInvoices
+        ? Array.from(
+            new Set(
+              invoicesList
+                .filter((inv) => inv.source === 'manual_invoice' && Boolean(inv.invoiceId))
+                .map((inv) => inv.invoiceId as string)
             )
-          : [];
+          )
+        : [];
       const manualInvSnaps = await Promise.all(
         manualInvIds.map((id) => tx.get(doc(db, 'invoices', id)))
       );
@@ -1026,7 +1037,7 @@ export async function handoverCCV(
       tx.update(ccvRef, {
         status: 'Handed Over',
         isLocked: true,
-        handover: handoverInfo,
+        handover: payloadHandover,
         auditTrail: nextAudit,
         updatedAt: serverTimestamp(),
       });
@@ -1048,7 +1059,7 @@ export async function handoverCCV(
             ccvId: live.id,
             ccvNumber: live.ccvNumber,
             ccvStatus: 'Handed Over',
-            lockedByUid: actor.uid,
+            lockedByUid: effectiveUid,
             lockedAt: nowIso,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -1057,7 +1068,7 @@ export async function handoverCCV(
           tx.set(lockRef, lockPayload);
         }
         if (
-          actor.role === 'admin' &&
+          shouldMirrorInvoices &&
           inv.source === 'manual_invoice' &&
           inv.invoiceId &&
           existingManualInvSet.has(inv.invoiceId)
@@ -1071,27 +1082,85 @@ export async function handoverCCV(
 
       tx.set(doc(db, 'auditLogs', makeCcvDocId('log')), {
         orgId: ORG_ID,
-        actorUid: actor.uid,
+        actorUid: effectiveUid,
         actorName: clampText(actor.displayName, 100) || 'Staff',
         actorRole: actor.role,
         action: 'HANDOVER_CCV',
         module: 'CCV',
         targetId: live.id,
-        summary: `Handed over ${live.ccvNumber} to ${handoverInfo.receiverName} (Locked)`.slice(0, 240),
+        summary: `Handed over ${live.ccvNumber} to ${payloadHandover.receiverName} (Locked)`.slice(0, 240),
         createdAt: serverTimestamp(),
       });
 
-      updated = {
+      txUpdated = {
         ...live,
         status: 'Handed Over',
         isLocked: true,
-        handover: handoverInfo,
+        handover: payloadHandover,
         auditTrail: nextAudit,
       };
     });
+    return txUpdated;
+  };
 
-    return updated;
+  const buildHandoverDiag = (stage: string): string => {
+    const sigMatch = handoverInfo.signatureDataUrl?.match(/^data:image\/([a-z]+);base64,/);
+    const sigInfo = hasSig
+      ? `${sigMatch?.[1] || 'img'}/${handoverInfo.signatureDataUrl?.length || 0}`
+      : 'no';
+    const manualInvCount = (ccv.invoices || []).filter(
+      (inv) => inv.source === 'manual_invoice' && Boolean(inv.invoiceId)
+    ).length;
+    return [
+      `stage=${stage}`,
+      `status=${ccv.status}`,
+      `role=${actor.role}`,
+      `uidMatch=${actor.uid === effectiveUid}`,
+      `sig=${sigInfo}`,
+      `photo=${hasPhoto}`,
+      `otp=${Boolean(handoverInfo.otpCode)}`,
+      `locks=${ccv.invoices?.length || 0}`,
+      `manualInv=${manualInvCount}`,
+    ].join(', ');
+  };
+
+  try {
+    return await runHandoverTx(handoverInfo, false);
   } catch (error) {
+    if (isFirestorePermissionDenied(error)) {
+      if (hasPhoto) {
+        throw new Error(
+          'Signed Page Photo save karne ke liye Firebase Console me latest firestore.rules publish karna zaroori hai. Abhi Signature ya OTP se handover karein, ya project owner se rules publish karwayein.'
+        );
+      }
+
+      // Older deployed firestore.rules reject the optional receivingProofType key.
+      const legacyHandover: CCVHandoverInfo = { ...handoverInfo };
+      delete legacyHandover.receivingProofType;
+      try {
+        return await runHandoverTx(legacyHandover, false);
+      } catch (retryError) {
+        const hasManualInvoices =
+          actor.role === 'admin' &&
+          (ccv.invoices || []).some(
+            (inv) => inv.source === 'manual_invoice' && Boolean(inv.invoiceId)
+          );
+        if (isFirestorePermissionDenied(retryError) && hasManualInvoices) {
+          try {
+            return await runHandoverTx(legacyHandover, true);
+          } catch (finalError) {
+            const wrapped = isFirestorePermissionDenied(finalError)
+              ? new Error(`Missing or insufficient permissions. [${buildHandoverDiag('legacy_no_inv_mirror')}]`)
+              : finalError;
+            handleFirestoreError(wrapped, OperationType.UPDATE, `ccvs/${ccv.id}`);
+          }
+        }
+        const wrappedRetry = isFirestorePermissionDenied(retryError)
+          ? new Error(`Missing or insufficient permissions. [${buildHandoverDiag('legacy_with_inv_mirror')}]`)
+          : retryError;
+        handleFirestoreError(wrappedRetry, OperationType.UPDATE, `ccvs/${ccv.id}`);
+      }
+    }
     handleFirestoreError(error, OperationType.UPDATE, `ccvs/${ccv.id}`);
   }
 }

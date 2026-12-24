@@ -533,8 +533,9 @@ function ErpWorkspace() {
   const reloadInFlightRef = useRef(false);
   const queuedSilentReloadRef = useRef(false);
 
-  const executeWorkspaceLoad = useCallback(async (options?: { silent?: boolean }) => {
+  const executeWorkspaceLoad = useCallback(async (options?: { silent?: boolean; skipServerMirror?: boolean }) => {
     const isSilent = Boolean(options?.silent);
+    const skipServerMirror = Boolean(options?.skipServerMirror);
     if (!authReady || !profile || profile.status !== 'active') return;
     if (isSilent && reloadInFlightRef.current) {
       queuedSilentReloadRef.current = true;
@@ -569,6 +570,7 @@ function ErpWorkspace() {
         );
         applyDatasetState(patched);
       }
+      reloadInFlightRef.current = false;
       setLoadingData(false);
       return;
     }
@@ -862,7 +864,7 @@ function ErpWorkspace() {
         });
       } else {
         void saveOfflineDatasetCache(profile.uid, syncedDataset);
-        if (profile.role === 'admin' || profile.role === 'manager') {
+        if (!skipServerMirror && (profile.role === 'admin' || profile.role === 'manager')) {
           if (typeof navigator === 'undefined' || navigator.onLine) {
             void syncErpWorkspaceToServer(syncedDataset).catch(() => false);
           }
@@ -898,7 +900,7 @@ function ErpWorkspace() {
       }
       if (queuedSilentReloadRef.current) {
         queuedSilentReloadRef.current = false;
-        void executeWorkspaceLoad({ silent: true });
+        void executeWorkspaceLoad({ silent: true, skipServerMirror: true });
       }
     }
   }, [authReady, authMode, isOfflineSession, firebaseUser, profile, applyDatasetState, recordSyncTimestamp]);
@@ -928,12 +930,15 @@ function ErpWorkspace() {
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(() => {
         debounceTimer = null;
-        void executeWorkspaceLoadRef.current({ silent: true });
-      }, 120);
+        void executeWorkspaceLoadRef.current({ silent: true, skipServerMirror: true });
+      }, 800);
     };
 
     const unsubscribe = startLiveSyncSubscription({
-      onRemoteChange: scheduleSilentRefresh,
+      onRemoteChange: (event) => {
+        if (event.action === 'workspace.sync') return;
+        scheduleSilentRefresh();
+      },
       onReconnect: scheduleSilentRefresh,
     });
 

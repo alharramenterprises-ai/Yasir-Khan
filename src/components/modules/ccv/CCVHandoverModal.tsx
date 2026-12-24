@@ -133,7 +133,23 @@ export function CCVHandoverModal({
       await onCompleted(updated);
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to complete CCV handover.');
+      const raw = err instanceof Error ? err.message : 'Failed to complete CCV handover.';
+      let friendly = raw;
+      try {
+        const parsed = JSON.parse(raw) as { error?: string; path?: string };
+        if (parsed && typeof parsed.error === 'string') {
+          if (parsed.error.includes('Missing or insufficient permissions')) {
+            const diagMatch = parsed.error.match(/\[[^\]]+\]/);
+            const diagNote = diagMatch ? ` ${diagMatch[0]}` : '';
+            friendly = `Permission denied while saving handover (${parsed.path || ccv.ccvNumber}). Please ask the Firebase project owner to publish the latest firestore.rules.${diagNote}`;
+          } else {
+            friendly = parsed.error;
+          }
+        }
+      } catch {
+        // Not a JSON error string; show as-is.
+      }
+      setErrorMsg(friendly);
     } finally {
       setBusy(false);
     }

@@ -74,6 +74,7 @@ interface SidebarProps {
   licenseAlertCount?: number;
   hasExpiredLicense?: boolean;
   pendingReturnCount?: number;
+  pendingTransferOutCount?: number;
   activeRecallCount?: number;
   damageHoldCount?: number;
   warehouseReceiptsForwardedCount?: number;
@@ -114,6 +115,7 @@ export function Sidebar({
   licenseAlertCount = 0,
   hasExpiredLicense = false,
   pendingReturnCount = 0,
+  pendingTransferOutCount = 0,
   activeRecallCount = 0,
   damageHoldCount = 0,
   warehouseReceiptsForwardedCount = 0,
@@ -140,7 +142,8 @@ export function Sidebar({
         { id: 'expiry_offers', label: 'Expiry / Batch Offers', icon: CalendarClock, subGroup: 'Sales & Claims' },
         { id: 'claims', label: 'Customer Claims', icon: FileCheck2, subGroup: 'Sales & Claims' },
         { id: 'claim_settlements', label: 'Claim Settlement / Stock', icon: PackageCheck, subGroup: 'Sales & Claims' },
-        { id: 'returns_hub', label: 'Sales & Company Returns', icon: RotateCcw, subGroup: 'Sales & Claims' },
+        { id: 'returns_hub', label: 'Sales Return (SRN)', icon: RotateCcw, subGroup: 'Sales & Claims' },
+        { id: 'transfer_out', label: 'Transfer Out (Company Return)', icon: ArrowUpRight, subGroup: 'Sales & Claims' },
         { id: 'damage_stock', label: 'Damage Stock & Transfer Out', icon: PackageX, subGroup: 'Sales & Claims' },
         { id: 'salesman_booker', label: 'Salesman + Booker Hub', icon: Users, subGroup: 'Salesman' },
         { id: 'salesman_portal', label: 'Booker / Salesman Portal', icon: Smartphone, subGroup: 'Salesman' },
@@ -280,7 +283,10 @@ export function Sidebar({
       return { count: licenseAlertCount, critical: hasExpiredLicense, title: 'Drug License / Form-9 alert' };
     }
     if (id === 'returns_hub' && pendingReturnCount > 0) {
-      return { count: pendingReturnCount, critical: false, title: 'Pending return pickups' };
+      return { count: pendingReturnCount, critical: false, title: 'Pending sales returns (SRN)' };
+    }
+    if (id === 'transfer_out' && pendingTransferOutCount > 0) {
+      return { count: pendingTransferOutCount, critical: false, title: 'Pending transfer outs (PRN)' };
     }
     if (id === 'damage_stock' && damageHoldCount > 0) {
       return { count: damageHoldCount, critical: true, title: 'Damaged stock hold' };

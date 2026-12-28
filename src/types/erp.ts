@@ -56,6 +56,7 @@ export type ModuleId =
   | 'license_alerts'
   | 'reorder_planner'
   | 'returns_hub'
+  | 'transfer_out'
   | 'pdc_tracker'
   | 'aging_profit'
   | 'compliance_log'
@@ -144,7 +145,8 @@ export const ALL_MODULES_META: Array<{ id: ModuleId; label: string; category: 'R
   { id: 'short_expiry', label: 'Expired / Short Expiry', category: 'Operations' },
   { id: 'license_alerts', label: 'Drug License & Form-9 Alerts', category: 'Operations' },
   { id: 'reorder_planner', label: 'Auto Reorder Suggestions', category: 'Operations' },
-  { id: 'returns_hub', label: 'Sales & Company Returns', category: 'Operations' },
+  { id: 'returns_hub', label: 'Sales Return (SRN)', category: 'Operations' },
+  { id: 'transfer_out', label: 'Transfer Out (Company Return)', category: 'Operations' },
   { id: 'pdc_tracker', label: 'PDC / Cheque Tracker', category: 'Operations' },
   { id: 'aging_profit', label: 'Overdue Aging & Route Profit', category: 'Reports' },
   { id: 'compliance_log', label: 'Cold-Chain & Narcotics Log', category: 'Governance' },

@@ -275,7 +275,8 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   field_recovery: 'Field Recovery & Operator Approvals',
   license_alerts: 'Drug License & Form-9 Expiry Alerts',
   reorder_planner: 'Auto Reorder Suggestions & Purchase Planning',
-  returns_hub: 'Return Pickup & Warehouse Verification (SRN / PRN)',
+  returns_hub: 'Sales Return (SRN) & Warehouse Verification',
+  transfer_out: 'Transfer Out — Company Return (PRN)',
   pdc_tracker: 'PDC / Post-Dated Cheque Tracker',
   aging_profit: 'Overdue Recovery Aging (30/60/90+) & Route Profit',
   compliance_log: 'Cold-Chain Temperature & Narcotics Register',
@@ -1975,8 +1976,13 @@ function ErpWorkspace() {
           hasExpiredLicense={licenseAlertSummary.expired.length > 0}
           pendingReturnCount={
             effectiveRole === 'employee'
-              ? pharmaReturns.filter((r) => r.status === 'pending' && r.createdBy === actor.uid).length
-              : pharmaReturns.filter((r) => r.status === 'pending').length
+              ? pharmaReturns.filter((r) => r.returnType === 'sales_return' && r.status === 'pending' && r.createdBy === actor.uid).length
+              : pharmaReturns.filter((r) => r.returnType === 'sales_return' && r.status === 'pending').length
+          }
+          pendingTransferOutCount={
+            effectiveRole === 'employee'
+              ? 0
+              : pharmaReturns.filter((r) => r.returnType === 'company_return' && r.status === 'pending').length
           }
           activeRecallCount={batchRecalls.filter((r) => r.status === 'active').length}
           damageHoldCount={damagedStock.filter((d) => d.status === 'in_damage' || d.status === 'partial_out').length}
@@ -2547,6 +2553,28 @@ function ErpWorkspace() {
 
           {activeModule === 'returns_hub' && canAccessModule(effectiveRole, 'returns_hub', customModules) && (
             <ReturnsHubView
+              mode="sales_return"
+              role={effectiveRole}
+              actor={actor}
+              companyName={settings.companyName}
+              currency={settings.currency}
+              companies={effectiveCompanies}
+              customers={customers}
+              distributionSales={distributionSales}
+              invoices={invoices}
+              invoiceItemsById={invoiceItemsById}
+              products={products}
+              stockBatches={stockBatches}
+              returnsList={pharmaReturns}
+              salesmen={salesmen}
+              salesReps={salesReps}
+              onReload={loadWorkspaceData}
+            />
+          )}
+
+          {activeModule === 'transfer_out' && canAccessModule(effectiveRole, 'transfer_out', customModules) && (
+            <ReturnsHubView
+              mode="transfer_out"
               role={effectiveRole}
               actor={actor}
               companyName={settings.companyName}

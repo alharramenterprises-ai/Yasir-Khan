@@ -834,6 +834,11 @@ export interface BookerOrder {
   settlementPartyId?: string;
   settlementPartyCode?: string;
   settlementPartyName?: string;
+  gpsLat?: number;
+  gpsLng?: number;
+  gpsAccuracyMeters?: number;
+  gpsCapturedAt?: string;
+  gpsSource?: 'live' | 'last_known' | 'unavailable';
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -895,6 +900,88 @@ export interface RepLocationPing {
   lastPingAt: string;
   dateKey: string;
   updatedAt?: unknown;
+}
+
+export type RouteBreadcrumbSource =
+  | 'live_watch'
+  | 'offline_sync'
+  | 'checkin'
+  | 'order'
+  | 'recovery'
+  | 'bg_native';
+
+export interface RouteBreadcrumb {
+  id: string;
+  uid: string;
+  repId?: string;
+  repName: string;
+  dateKey: string;
+  recordedAt: string;
+  lat: number;
+  lng: number;
+  accuracyMeters: number;
+  speedKmh?: number;
+  batteryPct?: number;
+  batteryCharging?: boolean;
+  networkType?: string;
+  isOnline: boolean;
+  isMockSuspected?: boolean;
+  isOutOfAssignedArea?: boolean;
+  source: RouteBreadcrumbSource;
+  syncedAt?: string;
+}
+
+export type ShopVisitOutcome = 'in_progress' | 'ordered' | 'recovery' | 'no_order';
+
+export interface ShopCheckIn {
+  id: string;
+  uid: string;
+  repId?: string;
+  repName: string;
+  dateKey: string;
+  custCode?: string;
+  custName: string;
+  partyAddress?: string;
+  checkInAt: string;
+  checkOutAt?: string;
+  durationMinutes?: number;
+  lat: number;
+  lng: number;
+  accuracyMeters: number;
+  outcome: ShopVisitOutcome;
+  noOrderReason?: string;
+  notes?: string;
+  orderRef?: string;
+  isOutOfAssignedArea?: boolean;
+  syncedFromOffline?: boolean;
+  syncedAt?: string;
+}
+
+export type TrackingAlertType =
+  | 'gps_off'
+  | 'fake_gps_suspected'
+  | 'low_battery'
+  | 'area_breach'
+  | 'idle_too_long'
+  | 'net_offline';
+
+export interface TrackingAlert {
+  id: string;
+  uid: string;
+  repId?: string;
+  repName: string;
+  dateKey: string;
+  createdAt: string;
+  alertType: TrackingAlertType;
+  severity: 'warning' | 'critical';
+  message: string;
+  lat?: number;
+  lng?: number;
+  batteryPct?: number;
+  resolved?: boolean;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  syncedAt?: string;
 }
 
 export type RecoveryAccountType = 'cash' | 'bank';

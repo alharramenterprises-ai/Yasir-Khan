@@ -175,7 +175,7 @@ export function Sidebar({
         { id: 'pdc_tracker', label: 'PDC / Cheque Tracker', icon: Landmark, subGroup: 'Ledgers & Banking' },
         { id: 'pdc_register', label: 'PDC Cheques Register', icon: CreditCard, subGroup: 'Ledgers & Banking' },
         { id: 'finance', label: 'Finance & Expenses', icon: Wallet, subGroup: 'Accounting & Profit' },
-        { id: 'deep_accounting', label: 'Deep Accounting & Budgets', icon: BookOpen, subGroup: 'Accounting & Profit' },
+        { id: 'deep_accounting', label: 'Capital, JV & Trial Balance', icon: BookOpen, subGroup: 'Accounting & Profit' },
         { id: 'profit', label: 'Profit & Loss (Bonus Net)', icon: Calculator, subGroup: 'Accounting & Profit' },
         { id: 'tax_register', label: 'Tax Register (WHT)', icon: Landmark, subGroup: 'Accounting & Profit' },
         { id: 'investments', label: 'Investments & Doctors', icon: Stethoscope, subGroup: 'Accounting & Profit' },

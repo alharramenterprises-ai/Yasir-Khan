@@ -312,7 +312,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   salesman_list: 'Salesman Master List',
   salesman_reports: 'Salesman Reports & Migration',
   pdc_register: 'PDC (Post-Dated Cheques) Register',
-  deep_accounting: 'Deep Accounting, Assets, Partners & Budgets',
+  deep_accounting: 'Capital (3 Heads), JV, Trial Balance & Status Report',
   hr_payroll_suite: 'HR, Loans, Leave/OT & Commission Engine',
   employee_joining: 'Employee Joining Form (2 Guarantors · Sign & Stamp Upload)',
   fleet_compliance: 'Fleet Fuel, Certificates & Narcotics Register',
@@ -2824,6 +2824,19 @@ function ErpWorkspace() {
               onUpdateExtensions={handleUpdateExtensions}
               expenses={expenses}
               actorName={actor.displayName}
+              companyName={companyDisplayName}
+              customers={customers}
+              vendors={vendors}
+              products={products}
+              banks={banks}
+              cashBookEntries={cashBookEntries}
+              distributionSales={distributionSales}
+              recoveryVouchers={recoveryVouchers}
+              partyLedgerNotes={partyLedgerNotes}
+              purchaseOrders={purchaseOrders}
+              salarySlips={salarySlips}
+              pharmaReturns={pharmaReturns}
+              onOpenInvestorPortal={() => setActiveModule('investor_portal')}
             />
           )}
 

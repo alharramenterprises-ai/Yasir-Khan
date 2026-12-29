@@ -129,6 +129,16 @@ import {
   BookerReturnsCreditNotesTab,
 } from './BookerReadOnlyViews';
 import { BookerLedgerBalanceTab } from './BookerLedgerBalanceTab';
+import { BookerShopCheckInCard } from './BookerShopCheckInCard';
+import {
+  TRACKING_QUEUE_EVENT,
+  detectFakeGpsRisk,
+  getOfflineTrackingQueueCounts,
+  isWithinDutyHours,
+  saveOfflineAlert,
+  saveOfflineBreadcrumb,
+  syncOfflineTrackingToServer,
+} from '../../lib/fieldTrackingEngine';
 import {
   collectAvailableAreas,
   computeSalesmanAreaSnapshot,
@@ -346,7 +356,12 @@ export function MobileBookerView({
   const [liveGpsEnabled, setLiveGpsEnabled] = useState(false);
   const [liveGpsReading, setLiveGpsReading] = useState<RepLocationPing | null>(null);
   const [deviceTelemetry, setDeviceTelemetry] = useState<DeviceTelemetry>({ isOnline: true });
+  const [pendingTrackingCount, setPendingTrackingCount] = useState(0);
+  const [syncingTracking, setSyncingTracking] = useState(false);
   const lastPingWriteRef = useRef<{ ts: number; lat: number; lng: number } | null>(null);
+  const lastBreadcrumbRef = useRef<{ lat: number; lng: number; recordedAt: string } | null>(null);
+  const lastLowBatteryAlertRef = useRef<number>(0);
+  const lastGpsOffAlertRef = useRef<number>(0);
 
   // Matched MR profile for logged-in user (prioritize explicit staffRepId link)
   const matchedOwnRep = useMemo(() => {
@@ -542,7 +557,72 @@ export function MobileBookerView({
     [liveGpsReading, repLocations, actor.uid]
   );
 
-  // Live Field GPS Watch + Battery/Network Telemetry (throttled every 60s or >50m movement)
+  // Keep offline tracking queue counter in sync & auto-flush when online
+  useEffect(() => {
+    let active = true;
+    const refreshCounts = async () => {
+      const counts = await getOfflineTrackingQueueCounts();
+      if (active) setPendingTrackingCount(counts.total);
+    };
+    void refreshCounts();
+    const onQueueChange = () => {
+      void refreshCounts();
+    };
+    const onOnlineFlush = () => {
+      void syncOfflineTrackingToServer().then(() => refreshCounts());
+    };
+    window.addEventListener(TRACKING_QUEUE_EVENT, onQueueChange);
+    window.addEventListener('online', onOnlineFlush);
+    const interval = window.setInterval(() => {
+      if (navigator.onLine) {
+        void syncOfflineTrackingToServer().then(() => refreshCounts());
+      }
+    }, 60000);
+    return () => {
+      active = false;
+      window.removeEventListener(TRACKING_QUEUE_EVENT, onQueueChange);
+      window.removeEventListener('online', onOnlineFlush);
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  // Bridge listener for native Android Capacitor background geolocation events (future APK plugin)
+  useEffect(() => {
+    const onNativeLocation = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        lat?: number;
+        lng?: number;
+        accuracyMeters?: number;
+        speedKmh?: number;
+        recordedAt?: string;
+        isMock?: boolean;
+      }>).detail;
+      if (!detail || typeof detail.lat !== 'number' || typeof detail.lng !== 'number') return;
+      const recordedAt = detail.recordedAt || new Date().toISOString();
+      const dateKey = getLocalDateKey(new Date(recordedAt));
+      void saveOfflineBreadcrumb({
+        id: `bc_bg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        uid: actor.uid,
+        repId: matchedOwnRep?.id,
+        repName: matchedOwnRep?.repName || actor.displayName,
+        dateKey,
+        recordedAt,
+        lat: Number(detail.lat.toFixed(6)),
+        lng: Number(detail.lng.toFixed(6)),
+        accuracyMeters: Math.max(0, Math.round(detail.accuracyMeters || 15)),
+        speedKmh: detail.speedKmh,
+        isOnline: navigator.onLine,
+        isMockSuspected: Boolean(detail.isMock),
+        source: 'bg_native',
+      }).then(() => {
+        if (navigator.onLine) void syncOfflineTrackingToServer();
+      });
+    };
+    window.addEventListener('alharram-native-location', onNativeLocation);
+    return () => window.removeEventListener('alharram-native-location', onNativeLocation);
+  }, [actor.uid, actor.displayName, matchedOwnRep]);
+
+  // Live Field GPS Watch + Offline Route Breadcrumbs + Telemetry + Tamper/Battery Alerts
   useEffect(() => {
     if (!liveGpsEnabled || typeof navigator === 'undefined' || !navigator.geolocation) {
       return;
@@ -561,34 +641,124 @@ export function MobileBookerView({
         const prev = lastPingWriteRef.current;
         const movedEnough =
           !prev ||
-          Math.abs(lat - prev.lat) > 0.00045 ||
-          Math.abs(lng - prev.lng) > 0.00045;
-        const timeElapsed = !prev || now - prev.ts >= 60000;
+          Math.abs(lat - prev.lat) > 0.00032 ||
+          Math.abs(lng - prev.lng) > 0.00032;
+        const timeElapsed = !prev || now - prev.ts >= 30000;
 
         if (movedEnough || timeElapsed) {
           lastPingWriteRef.current = { ts: now, lat, lng };
-          try {
-            const tel = await readDeviceTelemetry();
-            setDeviceTelemetry(tel);
-            const ping = await upsertRepLocationPing(actor, {
-              rep: matchedOwnRep,
+          const recordedAt = new Date(now).toISOString();
+          const dateKey = getLocalDateKey(new Date(now));
+          const tel = await readDeviceTelemetry().catch(() => ({ isOnline: navigator.onLine } as DeviceTelemetry));
+          setDeviceTelemetry(tel);
+
+          const risk = detectFakeGpsRisk(lastBreadcrumbRef.current, {
+            lat,
+            lng,
+            recordedAt,
+            accuracyMeters,
+          });
+          lastBreadcrumbRef.current = { lat, lng, recordedAt };
+
+          await saveOfflineBreadcrumb({
+            id: `bc_${now}_${Math.random().toString(36).slice(2, 6)}`,
+            uid: actor.uid,
+            repId: matchedOwnRep?.id,
+            repName: matchedOwnRep?.repName || actor.displayName,
+            dateKey,
+            recordedAt,
+            lat: Number(lat.toFixed(6)),
+            lng: Number(lng.toFixed(6)),
+            accuracyMeters,
+            speedKmh,
+            batteryPct: tel.batteryPct,
+            batteryCharging: tel.batteryCharging,
+            networkType: tel.networkType,
+            isOnline: tel.isOnline,
+            isMockSuspected: risk.suspected,
+            source: tel.isOnline ? 'live_watch' : 'offline_sync',
+          });
+
+          if (risk.suspected) {
+            await saveOfflineAlert({
+              id: `al_mock_${now}_${Math.random().toString(36).slice(2, 5)}`,
+              uid: actor.uid,
+              repId: matchedOwnRep?.id,
+              repName: matchedOwnRep?.repName || actor.displayName,
+              dateKey,
+              createdAt: recordedAt,
+              alertType: 'fake_gps_suspected',
+              severity: 'critical',
+              message: risk.reason || 'Suspicious GPS jump detected.',
               lat,
               lng,
-              accuracyMeters,
-              speedKmh,
               batteryPct: tel.batteryPct,
-              batteryCharging: tel.batteryCharging,
-              networkType: tel.networkType,
-              downlinkMbps: tel.downlinkMbps,
-              isOnline: tel.isOnline,
             });
-            setLiveGpsReading(ping);
-          } catch {
-            // ignore transient network errors on background watch
+          }
+
+          if (
+            typeof tel.batteryPct === 'number' &&
+            tel.batteryPct <= 15 &&
+            !tel.batteryCharging &&
+            now - lastLowBatteryAlertRef.current > 30 * 60 * 1000
+          ) {
+            lastLowBatteryAlertRef.current = now;
+            await saveOfflineAlert({
+              id: `al_bat_${now}_${Math.random().toString(36).slice(2, 5)}`,
+              uid: actor.uid,
+              repId: matchedOwnRep?.id,
+              repName: matchedOwnRep?.repName || actor.displayName,
+              dateKey,
+              createdAt: recordedAt,
+              alertType: 'low_battery',
+              severity: 'warning',
+              message: `Phone battery critically low (${tel.batteryPct}%).`,
+              lat,
+              lng,
+              batteryPct: tel.batteryPct,
+            });
+          }
+
+          if (tel.isOnline) {
+            void syncOfflineTrackingToServer();
+            try {
+              const ping = await upsertRepLocationPing(actor, {
+                rep: matchedOwnRep,
+                lat,
+                lng,
+                accuracyMeters,
+                speedKmh,
+                batteryPct: tel.batteryPct,
+                batteryCharging: tel.batteryCharging,
+                networkType: tel.networkType,
+                downlinkMbps: tel.downlinkMbps,
+                isOnline: tel.isOnline,
+              });
+              setLiveGpsReading(ping);
+            } catch {
+              // breadcrumb already safely queued offline
+            }
           }
         }
       },
       (err) => {
+        const now = Date.now();
+        if (now - lastGpsOffAlertRef.current > 10 * 60 * 1000) {
+          lastGpsOffAlertRef.current = now;
+          void saveOfflineAlert({
+            id: `al_gpsoff_${now}_${Math.random().toString(36).slice(2, 5)}`,
+            uid: actor.uid,
+            repId: matchedOwnRep?.id,
+            repName: matchedOwnRep?.repName || actor.displayName,
+            dateKey: getLocalDateKey(new Date(now)),
+            createdAt: new Date(now).toISOString(),
+            alertType: 'gps_off',
+            severity: 'critical',
+            message: err.message || 'GPS tracking stopped or permission denied on device.',
+          }).then(() => {
+            if (navigator.onLine) void syncOfflineTrackingToServer();
+          });
+        }
         setFeedback({
           kind: 'error',
           text: err.message || 'GPS tracking stopped. Allow location access on phone.',
@@ -833,9 +1003,30 @@ export function MobileBookerView({
       });
 
       setOptimisticTodayLog(logged);
+      // Duty-hours auto tracking: pause Live GPS once 5 PM CP / Day Closing is recorded
+      setLiveGpsEnabled(false);
+      if (gps.lat && gps.lng) {
+        void saveOfflineBreadcrumb({
+          id: `bc_cp5_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+          uid: actor.uid,
+          repId: targetRep?.id,
+          repName: targetRep?.repName || actor.displayName,
+          dateKey: todayStr,
+          recordedAt: new Date().toISOString(),
+          lat: Number(gps.lat.toFixed(6)),
+          lng: Number(gps.lng.toFixed(6)),
+          accuracyMeters: Math.max(0, Math.round(gps.accuracyMeters || 15)),
+          batteryPct: tel.batteryPct,
+          networkType: tel.networkType,
+          isOnline: tel.isOnline,
+          source: tel.isOnline ? 'live_watch' : 'offline_sync',
+        }).then(() => {
+          if (tel.isOnline) void syncOfflineTrackingToServer();
+        });
+      }
       setFeedback({
         kind: 'success',
-        text: `5:00 PM CP Done at ${cp5pmTime} (${logged.visitedArea || 'Recorded'}) · Battery ${tel.batteryPct ?? '—'}% · ${tel.networkType || 'Online'}.`,
+        text: `5:00 PM CP Done at ${cp5pmTime} (${logged.visitedArea || 'Recorded'}) · Duty Tracking Stopped · Battery ${tel.batteryPct ?? '—'}% · ${tel.networkType || 'Online'}.`,
       });
       await onReload();
     } catch (err) {
@@ -1559,6 +1750,52 @@ export function MobileBookerView({
 
     setBusy(true);
     setFeedback(null);
+
+    // Attach non-blocking GPS pin (prefer fresh live reading, fallback to 3.5s capture)
+    let gpsLat: number | undefined;
+    let gpsLng: number | undefined;
+    let gpsAccuracyMeters: number | undefined;
+    let gpsCapturedAt: string | undefined;
+    let gpsSource: 'live' | 'last_known' | 'unavailable' = 'unavailable';
+
+    if (ownLatestPing && Number.isFinite(ownLatestPing.lat) && Number.isFinite(ownLatestPing.lng)) {
+      gpsLat = Number(ownLatestPing.lat.toFixed(6));
+      gpsLng = Number(ownLatestPing.lng.toFixed(6));
+      gpsAccuracyMeters = ownLatestPing.accuracyMeters;
+      gpsCapturedAt = ownLatestPing.lastPingAt;
+      gpsSource = 'last_known';
+    } else if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      const quickFix = await Promise.race([
+        captureCurrentPosition().catch(() => null),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 3500)),
+      ]);
+      if (quickFix) {
+        gpsLat = Number(quickFix.lat.toFixed(6));
+        gpsLng = Number(quickFix.lng.toFixed(6));
+        gpsAccuracyMeters = Math.max(0, Math.round(quickFix.accuracyMeters || 15));
+        gpsCapturedAt = new Date().toISOString();
+        gpsSource = 'live';
+      }
+    }
+
+    if (typeof gpsLat === 'number' && typeof gpsLng === 'number') {
+      void saveOfflineBreadcrumb({
+        id: `bc_ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        uid: actor.uid,
+        repId: selectedRepId || activeDashboardRep?.id,
+        repName: actor.displayName,
+        dateKey: getLocalDateKey(),
+        recordedAt: gpsCapturedAt || new Date().toISOString(),
+        lat: gpsLat,
+        lng: gpsLng,
+        accuracyMeters: gpsAccuracyMeters || 15,
+        isOnline,
+        source: 'order',
+      }).then(() => {
+        if (isOnline) void syncOfflineTrackingToServer();
+      });
+    }
+
     const orderPayload = {
       repId: selectedRepId || activeDashboardRep?.id || undefined,
       custCode,
@@ -1572,6 +1809,11 @@ export function MobileBookerView({
       settlementPartyId: dualSelection.isFake ? dualSelection.settlementPartyId : undefined,
       settlementPartyCode: dualSelection.isFake ? dualSelection.settlementPartyCode : undefined,
       settlementPartyName: dualSelection.isFake ? dualSelection.settlementPartyName : undefined,
+      gpsLat,
+      gpsLng,
+      gpsAccuracyMeters,
+      gpsCapturedAt,
+      gpsSource,
     };
 
     try {
@@ -2277,6 +2519,45 @@ export function MobileBookerView({
                       {typeof deviceTelemetry.downlinkMbps === 'number' ? ` (${deviceTelemetry.downlinkMbps} Mbps)` : ''}
                     </span>
                   </span>
+                  <span className="inline-flex items-center gap-1 text-slate-300">
+                    <Clock className="w-3.5 h-3.5 text-amber-300" />
+                    <span>
+                      Duty:{' '}
+                      {isWithinDutyHours(new Date(), {
+                        checkedInToday: Boolean(todayOwnAttendance && todayOwnAttendance.hazriStatus !== 'off'),
+                        checkedOutToday: Boolean(todayOwnAttendance?.cp5pmTime),
+                      })
+                        ? 'Active (9 AM–5 PM)'
+                        : 'Off Hours'}
+                    </span>
+                  </span>
+                  {pendingTrackingCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={syncingTracking || !isOnline}
+                      onClick={() => {
+                        setSyncingTracking(true);
+                        void syncOfflineTrackingToServer()
+                          .then((res) => {
+                            setPendingTrackingCount(res.remaining);
+                            if (res.syncedBreadcrumbs + res.syncedCheckIns + res.syncedAlerts > 0) {
+                              setFeedback({
+                                kind: 'success',
+                                text: `Tracking Synced: ${res.syncedBreadcrumbs} route pts, ${res.syncedCheckIns} visits, ${res.syncedAlerts} alerts.`,
+                              });
+                            }
+                          })
+                          .finally(() => setSyncingTracking(false));
+                      }}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/50 text-amber-200 hover:bg-amber-500/30 disabled:opacity-50"
+                    >
+                      <span>
+                        {syncingTracking
+                          ? 'Syncing...'
+                          : `${pendingTrackingCount} offline pts · Sync Now`}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -3112,6 +3393,19 @@ export function MobileBookerView({
               )}
             </div>
           )}
+
+          <BookerShopCheckInCard
+            actorUid={actor.uid}
+            actorName={actor.displayName}
+            repId={activeDashboardRep?.id}
+            partyOptions={partyOptions}
+            assignedAreas={bookerAssignedAreas}
+            isBookerRestricted={isTargetOnlyMode}
+            isOnline={isOnline}
+            onSynced={() => {
+              void getOfflineTrackingQueueCounts().then((c) => setPendingTrackingCount(c.total));
+            }}
+          />
 
           <form onSubmit={handleSubmitOrder} className="space-y-4">
             {/* Party Selection */}

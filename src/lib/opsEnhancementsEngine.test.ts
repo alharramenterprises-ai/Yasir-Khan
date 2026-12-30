@@ -4,6 +4,7 @@ import {
   buildShortSupplyClaimText,
   calcDiscountAmountFromPct,
   calcDiscountPct,
+  calcDualLineDiscount,
   checkExpenseBudgetImpact,
   computeExpenseBudgetStatuses,
   computePoReceiveVariance,
@@ -136,4 +137,91 @@ describe('opsEnhancementsEngine', () => {
     assert.equal(fmt.combined, '7.5% / 150.00');
     assert.equal(formatDiscountPctAndValue(0, 2000).combined, '');
   });
+
+  it('computes dual normal + special discounts separately and combines to one print total', () => {
+    const res = calcDualLineDiscount({
+      grossAmount: 1000,
+      normalDiscountPct: 3,
+      specialDiscountPct: 7,
+    });
+    assert.equal(res.normalDiscountAmount, 30);
+    assert.equal(res.specialDiscountAmount, 70);
+    assert.equal(res.totalDiscountAmount, 100);
+    assert.equal(res.totalDiscountPct, 10);
+    assert.equal(formatDiscountPctAndValue(res.totalDiscountAmount, res.grossAmount).pctLabel, '10%');
+
+    const capped = calcDualLineDiscount({
+      grossAmount: 500,
+      normalDiscountPct: 60,
+      specialDiscountPct: 60,
+    });
+    assert.equal(capped.normalDiscountAmount, 300);
+    assert.equal(capped.specialDiscountAmount, 200);
+    assert.equal(capped.totalDiscountAmount, 500);
+    assert.equal(capped.totalDiscountPct, 100);
+  });
+
+  it('never lets discount drop below 0% and enforces non-negative Normal Invoice mode', () => {
+    // Valid Special Invoice case: -5% Normal + 20% Special = 15% print, +50 pool
+    const combo = calcDualLineDiscount({
+      grossAmount: 1000,
+      normalDiscountPct: -5,
+      specialDiscountPct: 20,
+      allowNegativeNormal: true,
+    });
+    assert.equal(combo.normalDiscountPct, -5);
+    assert.equal(combo.normalDiscountAmount, -50);
+    assert.equal(combo.negativeNormalPoolAmount, 50);
+    assert.equal(combo.specialDiscountAmount, 200);
+    assert.equal(combo.positiveDiscountAmount, 200);
+    assert.equal(combo.profitDiscountEffect, -150);
+    assert.equal(combo.totalDiscountAmount, 150);
+    assert.equal(combo.totalDiscountPct, 15);
+    assert.equal(combo.wasClampedToZero, false);
+    assert.equal(formatDiscountPctAndValue(combo.totalDiscountAmount, combo.grossAmount).pctLabel, '15%');
+
+    // Special 0%: Normal -5% must clamp to 0% (never go negative!)
+    const zeroSpec = calcDualLineDiscount({
+      grossAmount: 1000,
+      normalDiscountPct: -5,
+      specialDiscountPct: 0,
+      allowNegativeNormal: true,
+    });
+    assert.equal(zeroSpec.normalDiscountPct, 0);
+    assert.equal(zeroSpec.normalDiscountAmount, 0);
+    assert.equal(zeroSpec.negativeNormalPoolAmount, 0);
+    assert.equal(zeroSpec.positiveDiscountAmount, 0);
+    assert.equal(zeroSpec.profitDiscountEffect, 0);
+    assert.equal(zeroSpec.totalDiscountAmount, 0);
+    assert.equal(zeroSpec.totalDiscountPct, 0);
+    assert.equal(zeroSpec.wasClampedToZero, true);
+
+    // Special 3%: Normal -5% must clamp to -3% so combined net never drops below 0%
+    const partialSpec = calcDualLineDiscount({
+      grossAmount: 1000,
+      normalDiscountPct: -5,
+      specialDiscountPct: 3,
+      allowNegativeNormal: true,
+    });
+    assert.equal(partialSpec.normalDiscountPct, -3);
+    assert.equal(partialSpec.normalDiscountAmount, -30);
+    assert.equal(partialSpec.negativeNormalPoolAmount, 30);
+    assert.equal(partialSpec.specialDiscountAmount, 30);
+    assert.equal(partialSpec.totalDiscountAmount, 0);
+    assert.equal(partialSpec.totalDiscountPct, 0);
+    assert.equal(partialSpec.wasClampedToZero, true);
+
+    // Normal Invoice mode: negative normal completely disabled even if special is set
+    const normalMode = calcDualLineDiscount({
+      grossAmount: 1000,
+      normalDiscountPct: -5,
+      specialDiscountPct: 20,
+      allowNegativeNormal: false,
+    });
+    assert.equal(normalMode.normalDiscountPct, 0);
+    assert.equal(normalMode.normalDiscountAmount, 0);
+    assert.equal(normalMode.negativeNormalPoolAmount, 0);
+    assert.equal(normalMode.wasClampedToZero, true);
+  });
 });
+

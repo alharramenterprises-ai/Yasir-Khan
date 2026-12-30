@@ -51,6 +51,9 @@ import {
   PhoneCall,
   Sparkles,
   Award,
+  Mail,
+  ShieldCheck,
+  FileArchive,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ALL_MODULES_META, CCVMenuLabel, ModuleId, UserRole } from '../types/erp';
@@ -157,6 +160,7 @@ export function Sidebar({
         { id: 'ccv_reports', label: `${ccvLabel} Reports`, icon: BarChart3, subGroup: `${ccvLabel} & Dispatch` },
         { id: 'ccv_unassigned', label: 'Unassigned Invoices', icon: FileWarning, subGroup: `${ccvLabel} & Dispatch` },
         { id: 'ccv_warehouse', label: 'Warehouse Queue', icon: Warehouse, subGroup: `${ccvLabel} & Dispatch` },
+        { id: 'item_ledger', label: 'Item Ledger (Batch/Exp/Bonus)', icon: FileSpreadsheet, subGroup: `${ccvLabel} & Dispatch` },
       ],
     },
     {
@@ -207,6 +211,10 @@ export function Sidebar({
         { id: 'aging_profit', label: 'Aging & Route Profit', icon: Clock },
         { id: 'smart_analytics', label: 'Analytics & Report Builder', icon: Sparkles },
         { id: 'followup_claims_sla', label: 'Follow-Ups & Claim SLA', icon: PhoneCall },
+        { id: 'automail_policy', label: 'AutoMail Policy (Daily SSR)', icon: Mail },
+        { id: 'loss_prevention_hub', label: 'Loss Prevention & Alerts', icon: ShieldAlert },
+        { id: 'discount_claim_report', label: 'Discount Claim Report', icon: FileSpreadsheet },
+        { id: 'sas_export', label: 'SAS Data Export (ZIP)', icon: FileArchive },
       ],
     },
     {
@@ -231,6 +239,7 @@ export function Sidebar({
       label: 'Admin & Settings',
       icon: Settings,
       items: [
+        { id: 'credit_policy', label: 'Credit Limits & Closing Day', icon: ShieldCheck },
         { id: 'team', label: 'Team & Access', icon: Users },
         { id: 'compliance_log', label: 'Cold-Chain & Narcotics', icon: ThermometerSnowflake },
         { id: 'batch_recall', label: 'Batch Recall & Quarantine', icon: Ban },

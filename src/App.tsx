@@ -117,6 +117,12 @@ import { EmployeeJoiningFormView } from './components/modules/EmployeeJoiningFor
 import { FleetComplianceView } from './components/modules/FleetComplianceView';
 import { FollowUpClaimsSlaView } from './components/modules/FollowUpClaimsSlaView';
 import { SmartAnalyticsView } from './components/modules/SmartAnalyticsView';
+import { CreditLimitsPolicyView } from './components/modules/CreditLimitsPolicyView';
+import { AutoMailPolicyView } from './components/modules/AutoMailPolicyView';
+import { LossPreventionHubView } from './components/modules/LossPreventionHubView';
+import { ItemLedgerView } from './components/modules/ccv/ItemLedgerView';
+import { DiscountClaimReportView } from './components/modules/DiscountClaimReportView';
+import { SasDataExportView } from './components/modules/SasDataExportView';
 import {
   fetchExtensionsFromServer,
   loadExtensionsLocal,
@@ -310,6 +316,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   ccv_reports: 'CCV Dispatch & Stock Reports',
   ccv_unassigned: 'Unassigned Eligible Invoices',
   ccv_warehouse: 'Warehouse Picking & Notification Queue',
+  item_ledger: 'Item Ledger (Batch, Expiry & Bonus)',
   salesman_new: 'New Salesman (Auto SM Code)',
   salesman_list: 'Salesman Master List',
   salesman_reports: 'Salesman Reports & Migration',
@@ -320,6 +327,11 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   fleet_compliance: 'Fleet Fuel, Certificates & Narcotics Register',
   followup_claims_sla: 'Payment Follow-Ups & Company Claim SLA',
   smart_analytics: 'Smart Analytics & Custom Report Builder',
+  credit_policy: 'Credit Limits & Monthly Closing Day Policy',
+  automail_policy: 'AutoMail Policy (Daily SSR & Send All)',
+  loss_prevention_hub: 'Loss Prevention Hub (Reminders, Expiry Claims & Dead Stock)',
+  discount_claim_report: 'Discount Claim Report (Normal / Special / % Rules & Formats)',
+  sas_export: 'SAS Data Export (3-File ZIP · STOCK / inv / cust)',
 };
 
 function ErpWorkspace() {
@@ -2312,6 +2324,7 @@ function ErpWorkspace() {
               stockBatches={stockBatches}
               itemRates={rbac.canViewProfit(effectiveRole) ? itemRates : []}
               salesReps={salesReps}
+              onOpenAutoMail={() => setActiveModule('automail_policy')}
             />
           )}
 
@@ -2446,6 +2459,7 @@ function ErpWorkspace() {
                 setPendingSettleClaimId(claimId);
                 setActiveModule('claim_settlements');
               }}
+              onOpenFullDiscountClaimReport={() => setActiveModule('discount_claim_report')}
             />
           )}
 
@@ -2799,6 +2813,23 @@ function ErpWorkspace() {
               />
             )}
 
+          {activeModule === 'item_ledger' && canAccessModule(effectiveRole, 'item_ledger', customModules) && (
+            <ItemLedgerView
+              companyName={companyDisplayName}
+              ccvLabel={settings.ccvLabel || 'CCV'}
+              products={products}
+              stockBatches={stockBatches}
+              distributionSales={distributionSales}
+              invoices={effectiveRole === 'admin' ? invoices : []}
+              invoiceItemsById={effectiveRole === 'admin' ? invoiceItemsById : {}}
+              pharmaReturns={pharmaReturns}
+              damagedStock={damagedStock}
+              ccvs={ccvs}
+              ccvInvoiceLocks={ccvInvoiceLocks}
+              onNavigate={setActiveModule}
+            />
+          )}
+
           {activeModule === 'ccv_warehouse' && canAccessModule(effectiveRole, 'ccv_warehouse', customModules) && (
             <WarehouseQueueView
               role={effectiveRole}
@@ -3143,6 +3174,93 @@ function ErpWorkspace() {
                 actorName={actor.displayName}
                 actorEmail={activeGoogleEmail}
                 companyName={settings.companyName}
+              />
+            )}
+
+          {activeModule === 'credit_policy' &&
+            canAccessModule(effectiveRole, 'credit_policy', customModules) && (
+              <CreditLimitsPolicyView
+                role={effectiveRole}
+                companyName={settings.companyName}
+                currency={settings.currency}
+                customers={customers}
+                salesmen={salesmen}
+                salesReps={salesReps}
+                invoices={invoices}
+                onOpenReminders={() => setActiveModule('loss_prevention_hub')}
+              />
+            )}
+
+          {activeModule === 'automail_policy' &&
+            canAccessModule(effectiveRole, 'automail_policy', customModules) && (
+              <AutoMailPolicyView
+                role={effectiveRole}
+                companyName={settings.companyName}
+                companies={effectiveCompanies}
+                currency={settings.currency}
+                settings={settings}
+                customers={customers}
+                products={products}
+                salesReps={salesReps}
+                distributionSales={distributionSales}
+                invoices={invoices}
+                pharmaReturns={pharmaReturns}
+                stockBatches={stockBatches}
+                itemRates={rbac.canViewProfit(effectiveRole) ? itemRates : []}
+                cashBookEntries={cashBookEntries}
+                expenses={expenses}
+                purchaseOrders={purchaseOrders}
+                pdcCheques={pdcCheques}
+                damagedStock={damagedStock}
+                attendanceLogs={attendanceLogs}
+                investments={investments}
+              />
+            )}
+
+          {activeModule === 'loss_prevention_hub' &&
+            canAccessModule(effectiveRole, 'loss_prevention_hub', customModules) && (
+              <LossPreventionHubView
+                role={effectiveRole}
+                companyName={settings.companyName}
+                companies={effectiveCompanies}
+                currency={settings.currency}
+                customers={customers}
+                salesmen={salesmen}
+                salesReps={salesReps}
+                invoices={invoices}
+                stockBatches={stockBatches}
+                distributionSales={distributionSales}
+                itemRates={rbac.canViewProfit(effectiveRole) ? itemRates : []}
+              />
+            )}
+
+          {activeModule === 'discount_claim_report' &&
+            canAccessModule(effectiveRole, 'discount_claim_report', customModules) && (
+              <DiscountClaimReportView
+                companyName={companyDisplayName}
+                currency={settings.currency}
+                companies={effectiveCompanies}
+                customers={customers}
+                products={products}
+                itemRates={itemRates}
+                distributionSales={distributionSales}
+                pharmaReturns={pharmaReturns}
+              />
+            )}
+
+          {activeModule === 'sas_export' &&
+            canAccessModule(effectiveRole, 'sas_export', customModules) && (
+              <SasDataExportView
+                companyName={companyDisplayName}
+                currency={settings.currency}
+                companies={effectiveCompanies}
+                customers={customers}
+                products={products}
+                stockBatches={stockBatches}
+                distributionSales={distributionSales}
+                pharmaReturns={pharmaReturns}
+                damagedStock={damagedStock}
+                itemRates={itemRates}
               />
             )}
 

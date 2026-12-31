@@ -191,6 +191,8 @@ export function canAccessModule(
     case 'backup':
       return role === 'admin' || role === 'manager';
     case 'team':
+    case 'repo_sync':
+    case 'devotech_import':
     case 'settings':
       return role === 'admin';
     default:

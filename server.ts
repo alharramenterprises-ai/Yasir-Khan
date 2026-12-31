@@ -54,6 +54,22 @@ import {
   type AutoMailReportType,
   type AutoMailSendLog,
 } from './src/lib/autoMailEngine.ts';
+import {
+  DEFAULT_LOCAL_BRANCH,
+  DEFAULT_LOCAL_OWNER,
+  DEFAULT_LOCAL_REPO,
+  DEFAULT_UPSTREAM_BRANCH,
+  DEFAULT_UPSTREAM_OWNER,
+  DEFAULT_UPSTREAM_REPO,
+  buildDefaultRepoSyncUrls,
+  classifySyncRelation,
+  findOverlapFiles,
+  isSafeGitHubUrl,
+  type RepoSyncCommitItem,
+  type RepoSyncDirection,
+  type RepoSyncFileChange,
+  type RepoSyncStatusPayload,
+} from './src/lib/repoSyncEngine.ts';
 import { getCustomDomainOrigins, isValidDomain, normalizeDomainInput } from './src/lib/domainUtils.ts';
 import type {
   CCVDocument,
@@ -4777,6 +4793,268 @@ async function createServer() {
       actorName: caller.displayName,
     });
     res.json({ ok: true, alert: alerts[idx] });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Two-Way GitHub Repo Sync Proxy (Admin Only, strict api.github.com allowlist)
+  // ---------------------------------------------------------------------------
+  const getGitHubApiHeaders = (): Record<string, string> => {
+    const token = String(process.env.GITHUB_SYNC_TOKEN || '').trim();
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Al-Harram-ERP-RepoSync',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  };
+
+  interface GitHubCompareResponse {
+    ahead_by?: number;
+    behind_by?: number;
+    commits?: Array<{
+      sha?: string;
+      html_url?: string;
+      commit?: {
+        message?: string;
+        author?: { name?: string; date?: string };
+      };
+    }>;
+    files?: Array<{
+      filename?: string;
+      status?: string;
+      additions?: number;
+      deletions?: number;
+    }>;
+  }
+
+  const mapCompareCommits = (data: GitHubCompareResponse): RepoSyncCommitItem[] => {
+    const list = Array.isArray(data.commits) ? data.commits : [];
+    return list.slice(-25).reverse().map((c) => {
+      const sha = String(c.sha || '');
+      const rawUrl = String(c.html_url || '');
+      return {
+        sha,
+        shortSha: sha.slice(0, 7),
+        message: String(c.commit?.message || '').split('\n')[0].slice(0, 140),
+        author: String(c.commit?.author?.name || 'Unknown').slice(0, 80),
+        date: String(c.commit?.author?.date || ''),
+        url: isSafeGitHubUrl(rawUrl) ? rawUrl : 'https://github.com',
+      };
+    });
+  };
+
+  const mapCompareFiles = (data: GitHubCompareResponse): RepoSyncFileChange[] => {
+    const list = Array.isArray(data.files) ? data.files : [];
+    return list.slice(0, 120).map((f) => ({
+      filename: String(f.filename || ''),
+      status: String(f.status || 'modified'),
+      additions: Number(f.additions || 0),
+      deletions: Number(f.deletions || 0),
+    })).filter((f) => f.filename.length > 0);
+  };
+
+  app.get('/api/erp/repo-sync/status', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller || caller.role !== 'admin') {
+      res.status(caller ? 403 : 401).json({ error: 'Administrator access required.' });
+      return;
+    }
+
+    const urls = buildDefaultRepoSyncUrls();
+    const tokenConfigured = Boolean(String(process.env.GITHUB_SYNC_TOKEN || '').trim());
+    const headers = getGitHubApiHeaders();
+
+    const incomingCompareUrl =
+      `https://api.github.com/repos/${DEFAULT_LOCAL_OWNER}/${DEFAULT_LOCAL_REPO}` +
+      `/compare/${DEFAULT_LOCAL_BRANCH}...${DEFAULT_UPSTREAM_OWNER}:${DEFAULT_UPSTREAM_BRANCH}`;
+    const outgoingCompareUrl =
+      `https://api.github.com/repos/${DEFAULT_UPSTREAM_OWNER}/${DEFAULT_UPSTREAM_REPO}` +
+      `/compare/${DEFAULT_UPSTREAM_BRANCH}...${DEFAULT_LOCAL_OWNER}:${DEFAULT_LOCAL_BRANCH}`;
+
+    try {
+      const [inResp, outResp] = await Promise.all([
+        fetch(incomingCompareUrl, { headers, signal: AbortSignal.timeout(10000) }),
+        fetch(outgoingCompareUrl, { headers, signal: AbortSignal.timeout(10000) }),
+      ]);
+
+      if (inResp.status === 403 || outResp.status === 403) {
+        const payload: RepoSyncStatusPayload = {
+          checkedAt: new Date().toISOString(),
+          localRepo: `${DEFAULT_LOCAL_OWNER}/${DEFAULT_LOCAL_REPO}`,
+          localBranch: DEFAULT_LOCAL_BRANCH,
+          upstreamRepo: `${DEFAULT_UPSTREAM_OWNER}/${DEFAULT_UPSTREAM_REPO}`,
+          upstreamBranch: DEFAULT_UPSTREAM_BRANCH,
+          relation: 'in_sync',
+          aheadBy: 0,
+          behindBy: 0,
+          incomingCommits: [],
+          outgoingCommits: [],
+          incomingFiles: [],
+          outgoingFiles: [],
+          overlapFiles: [],
+          ...urls,
+          tokenConfigured,
+          rateLimited: true,
+          warning: 'GitHub API rate limit reached. Try again in a few minutes or open the 1-click GitHub links below.',
+        };
+        res.json(payload);
+        return;
+      }
+
+      if (!inResp.ok || !outResp.ok) {
+        res.status(502).json({ error: `GitHub compare check failed (${inResp.status}/${outResp.status}).` });
+        return;
+      }
+
+      const inData = (await inResp.json()) as GitHubCompareResponse;
+      const outData = (await outResp.json()) as GitHubCompareResponse;
+
+      const behindBy = Math.max(0, Number(inData.ahead_by || 0));
+      const aheadBy = Math.max(0, Number(outData.ahead_by || 0));
+      const incomingFiles = mapCompareFiles(inData);
+      const outgoingFiles = mapCompareFiles(outData);
+
+      const payload: RepoSyncStatusPayload = {
+        checkedAt: new Date().toISOString(),
+        localRepo: `${DEFAULT_LOCAL_OWNER}/${DEFAULT_LOCAL_REPO}`,
+        localBranch: DEFAULT_LOCAL_BRANCH,
+        upstreamRepo: `${DEFAULT_UPSTREAM_OWNER}/${DEFAULT_UPSTREAM_REPO}`,
+        upstreamBranch: DEFAULT_UPSTREAM_BRANCH,
+        relation: classifySyncRelation(aheadBy, behindBy),
+        aheadBy,
+        behindBy,
+        incomingCommits: mapCompareCommits(inData),
+        outgoingCommits: mapCompareCommits(outData),
+        incomingFiles,
+        outgoingFiles,
+        overlapFiles: findOverlapFiles(incomingFiles, outgoingFiles),
+        ...urls,
+        tokenConfigured,
+      };
+      res.json(payload);
+    } catch {
+      res.status(502).json({ error: 'Unable to reach GitHub right now. Check internet connection and retry.' });
+    }
+  });
+
+  app.post('/api/erp/repo-sync/create-pr', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller || caller.role !== 'admin') {
+      res.status(caller ? 403 : 401).json({ error: 'Administrator access required.' });
+      return;
+    }
+
+    const body = (req.body || {}) as { direction?: unknown };
+    const direction: RepoSyncDirection | null =
+      body.direction === 'to_upstream' || body.direction === 'to_local' ? body.direction : null;
+    if (!direction) {
+      res.status(400).json({ error: 'Invalid sync direction. Expected to_upstream or to_local.' });
+      return;
+    }
+
+    const urls = buildDefaultRepoSyncUrls();
+    const compareUrl = direction === 'to_upstream' ? urls.prToUpstreamUrl : urls.prToLocalUrl;
+    const token = String(process.env.GITHUB_SYNC_TOKEN || '').trim();
+    if (!token) {
+      res.json({
+        ok: true,
+        prConfigured: false,
+        created: false,
+        compareUrl,
+        message: 'Server PR automation is not configured. Open the 1-click GitHub Pull Request link below.',
+      });
+      return;
+    }
+
+    const targetOwner = direction === 'to_upstream' ? DEFAULT_UPSTREAM_OWNER : DEFAULT_LOCAL_OWNER;
+    const targetRepo = direction === 'to_upstream' ? DEFAULT_UPSTREAM_REPO : DEFAULT_LOCAL_REPO;
+    const targetBranch = direction === 'to_upstream' ? DEFAULT_UPSTREAM_BRANCH : DEFAULT_LOCAL_BRANCH;
+    const headOwner = direction === 'to_upstream' ? DEFAULT_LOCAL_OWNER : DEFAULT_UPSTREAM_OWNER;
+    const headBranch = direction === 'to_upstream' ? DEFAULT_LOCAL_BRANCH : DEFAULT_UPSTREAM_BRANCH;
+    const title =
+      direction === 'to_upstream'
+        ? `Sync updates from ${DEFAULT_LOCAL_OWNER} (${new Date().toISOString().slice(0, 10)})`
+        : `Sync updates from Paracha (${new Date().toISOString().slice(0, 10)})`;
+    const prBody =
+      direction === 'to_upstream'
+        ? `One-click sync Pull Request created from Al-Harram ERP by ${caller.displayName}.`
+        : `One-click sync Pull Request bringing updates from ${DEFAULT_UPSTREAM_OWNER}/${DEFAULT_UPSTREAM_REPO} by ${caller.displayName}.`;
+
+    const headers = getGitHubApiHeaders();
+    try {
+      const existingUrl =
+        `https://api.github.com/repos/${targetOwner}/${targetRepo}/pulls` +
+        `?state=open&base=${encodeURIComponent(targetBranch)}&head=${encodeURIComponent(`${headOwner}:${headBranch}`)}`;
+      const existingResp = await fetch(existingUrl, { headers, signal: AbortSignal.timeout(10000) });
+      if (existingResp.ok) {
+        const openPrs = (await existingResp.json()) as Array<{ html_url?: string; number?: number }>;
+        if (Array.isArray(openPrs) && openPrs.length > 0) {
+          const first = openPrs[0];
+          const safePrUrl = isSafeGitHubUrl(String(first.html_url || '')) ? String(first.html_url) : compareUrl;
+          res.json({
+            ok: true,
+            prConfigured: true,
+            created: false,
+            alreadyOpen: true,
+            prUrl: safePrUrl,
+            prNumber: Number(first.number || 0),
+            compareUrl,
+            message: `Pull Request #${first.number} is already open on GitHub.`,
+          });
+          return;
+        }
+      }
+
+      const createResp = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}/pulls`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title,
+          head: `${headOwner}:${headBranch}`,
+          base: targetBranch,
+          body: prBody,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const createdData = (await createResp.json().catch(() => ({}))) as {
+        html_url?: string;
+        number?: number;
+        message?: string;
+      };
+
+      if (!createResp.ok) {
+        res.status(502).json({
+          error: String(createdData.message || `GitHub rejected PR creation (${createResp.status}).`),
+          compareUrl,
+        });
+        return;
+      }
+
+      const safePrUrl = isSafeGitHubUrl(String(createdData.html_url || ''))
+        ? String(createdData.html_url)
+        : compareUrl;
+      broadcastLiveEvent({
+        module: 'settings',
+        action: 'repo_sync.pr_created',
+        actorUid: caller.uid,
+        actorName: caller.displayName,
+      });
+      res.json({
+        ok: true,
+        prConfigured: true,
+        created: true,
+        prUrl: safePrUrl,
+        prNumber: Number(createdData.number || 0),
+        compareUrl,
+        message: `Pull Request #${createdData.number} created on ${targetOwner}/${targetRepo}.`,
+      });
+    } catch {
+      res.status(502).json({ error: 'Unable to create Pull Request right now. Use the manual link instead.', compareUrl });
+    }
   });
 
   const isProd = process.env.NODE_ENV === 'production';

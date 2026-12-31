@@ -130,6 +130,7 @@ import {
 } from './BookerReadOnlyViews';
 import { BookerLedgerBalanceTab } from './BookerLedgerBalanceTab';
 import { BookerShopCheckInCard } from './BookerShopCheckInCard';
+import { BookerMobileKpiStrip } from './BookerMobileKpiStrip';
 import {
   TRACKING_QUEUE_EVENT,
   detectFakeGpsRisk,
@@ -2329,6 +2330,23 @@ export function MobileBookerView({
       {/* TAB 1: MOBILE DASHBOARD (VALUE % & UNIT % + GRAPH + 9 AM REMINDER + TOUR SCHEDULE) */}
       {activeTab === 'dashboard' && (
         <div className="space-y-5">
+          {/* Mobile Booker KPI Summary (Total Sales, Recovery/Payment, Market Debit, Return Ratio %) */}
+          <BookerMobileKpiStrip
+            snapshot={areaBalanceSnapshot}
+            distributionSales={distributionSales}
+            recoveryVouchers={recoveryVouchers}
+            pharmaReturns={pharmaReturns}
+            currency={settings.currency}
+            title={
+              isTargetOnlyMode
+                ? 'My Area Dashboard (Sales, Recovery, Debit & Return %)'
+                : 'Booker Dashboard (Sales, Recovery, Debit & Return %)'
+            }
+            onTapRecovery={() => setActiveTab('receipts')}
+            onTapMarketDebit={() => openLedgerTab('balances')}
+            onTapReturns={() => setActiveTab('returns')}
+          />
+
           {/* Urgent 9:00 AM Fingerprint Reminder Banner (when >= 9 AM and not marked today & not OFF) */}
           {isNineAmDue && (
             <section className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

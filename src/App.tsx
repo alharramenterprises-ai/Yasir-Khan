@@ -123,6 +123,9 @@ import { LossPreventionHubView } from './components/modules/LossPreventionHubVie
 import { ItemLedgerView } from './components/modules/ccv/ItemLedgerView';
 import { DiscountClaimReportView } from './components/modules/DiscountClaimReportView';
 import { SasDataExportView } from './components/modules/SasDataExportView';
+import { RepoSyncView } from './components/modules/RepoSyncView';
+import { DevotechApplyOptions, DevotechImportView } from './components/modules/DevotechImportView';
+import { DevotechScanResult, mergeById } from './lib/devotechImportEngine';
 import {
   fetchExtensionsFromServer,
   loadExtensionsLocal,
@@ -332,6 +335,8 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   loss_prevention_hub: 'Loss Prevention Hub (Reminders, Expiry Claims & Dead Stock)',
   discount_claim_report: 'Discount Claim Report (Normal / Special / % Rules & Formats)',
   sas_export: 'SAS Data Export (3-File ZIP · STOCK / inv / cust)',
+  repo_sync: 'Two-Way GitHub Sync (Paracha ↔ Local)',
+  devotech_import: 'Devotech SQL Importer (2-Point Engine)',
 };
 
 function ErpWorkspace() {
@@ -565,6 +570,9 @@ function ErpWorkspace() {
       setWarehouseReceipts(restrictedMR ? [] : ds.warehouseReceipts || []);
       if (Array.isArray(ds.pharmaReturns)) {
         setPharmaReturns(ds.pharmaReturns);
+      }
+      if (!restrictedMR && Array.isArray(ds.banks)) {
+        setBanks(ds.banks);
       }
     },
     [effectiveRole]
@@ -1345,6 +1353,180 @@ function ErpWorkspace() {
     [handleLoadOfflineBundle]
   );
 
+  const handleApplyDevotechImport = useCallback(
+    async (scan: DevotechScanResult, options: DevotechApplyOptions) => {
+      let backupSaved = false;
+      const currentDs = latestBackupDatasetRef.current;
+      if (options.createSafetyBackup && currentDs) {
+        try {
+          const preBundle = buildBackupBundle(currentDs, `${actor.displayName} (Pre-Devotech)`, 'manual');
+          const snap = await saveBackupSnapshotToVault(preBundle);
+          backupSaved = Boolean(snap);
+        } catch {
+          backupSaved = false;
+        }
+      }
+
+      const mode = options.applyMode;
+      const p = scan.payload;
+      const nextBanks = options.modules.banks ? mergeById(banks, p.banks, mode) : banks;
+      const nextCustomers = options.modules.customers ? mergeById(customers, p.customers, mode) : customers;
+      const nextVendors = options.modules.purchases ? mergeById(vendors, p.vendors, mode) : vendors;
+      const nextPOs = options.modules.purchases ? mergeById(purchaseOrders, p.purchaseOrders, mode) : purchaseOrders;
+      const nextProducts = options.modules.inventory ? mergeById(products, p.products, mode) : products;
+      const nextItemRates = options.modules.inventory ? mergeById(itemRates, p.itemRates, mode) : itemRates;
+      const nextBatches = options.modules.inventory ? mergeById(stockBatches, p.stockBatches, mode) : stockBatches;
+      const nextInvoices = options.modules.sales ? mergeById(invoices, p.invoices, mode) : invoices;
+      const nextDistSales = options.modules.sales ? mergeById(distributionSales, p.distributionSales, mode) : distributionSales;
+      const nextReturns = options.modules.sales ? mergeById(pharmaReturns, p.pharmaReturns, mode) : pharmaReturns;
+      const nextCash = options.modules.cashbook ? mergeById(cashBookEntries, p.cashBookEntries, mode) : cashBookEntries;
+      const nextExpenses = options.modules.cashbook ? mergeById(expenses, p.expenses, mode) : expenses;
+      const nextRecoveries = options.modules.cashbook ? mergeById(recoveryVouchers, p.recoveryVouchers, mode) : recoveryVouchers;
+      const nextSalesmen = options.modules.salesmanCredit ? mergeById(salesmen, p.salesmen, mode) : salesmen;
+
+      const wantSmReps = options.modules.salesmanCredit;
+      const wantMrReps = options.modules.medRepCredit;
+      const incomingReps = p.salesReps.filter((r) => {
+        if (r.id.startsWith('devo_sm_rep_')) return wantSmReps;
+        if (r.id.startsWith('devo_mr_')) return wantMrReps;
+        return wantSmReps || wantMrReps;
+      });
+      const nextSalesReps =
+        wantSmReps || wantMrReps
+          ? mergeById(
+              salesReps,
+              incomingReps,
+              wantSmReps && wantMrReps ? mode : 'merge'
+            )
+          : salesReps;
+
+      const wantNotes = options.modules.customers || options.modules.sales || options.modules.salesmanCredit || options.modules.medRepCredit;
+      const incomingNotes = p.partyLedgerNotes.filter((n) => {
+        if (n.id.startsWith('devo_open_p_')) return options.modules.customers;
+        if (n.id.startsWith('devo_cn_') || n.id.startsWith('devo_inv_cr_')) return options.modules.sales;
+        if (n.id.startsWith('devo_sm_bal_')) return options.modules.salesmanCredit;
+        if (n.id.startsWith('devo_mr_bal_')) return options.modules.medRepCredit;
+        return wantNotes;
+      });
+      const nextNotes = wantNotes ? mergeById(partyLedgerNotes, incomingNotes, mode === 'replace' && options.modules.customers && options.modules.sales ? 'replace' : 'merge') : partyLedgerNotes;
+
+      setBanks(nextBanks);
+      setCustomers(nextCustomers);
+      setVendors(nextVendors);
+      setPurchaseOrders(nextPOs);
+      setProducts(nextProducts);
+      setItemRates(nextItemRates);
+      setStockBatches(nextBatches);
+      setInvoices(nextInvoices);
+      setDistributionSales(nextDistSales);
+      setPharmaReturns(nextReturns);
+      setCashBookEntries(nextCash);
+      setExpenses(nextExpenses);
+      setRecoveryVouchers(nextRecoveries);
+      setSalesmen(nextSalesmen);
+      setSalesReps(nextSalesReps);
+      setPartyLedgerNotes(nextNotes);
+
+      if (options.modules.journalVouchers) {
+        const nextExt: ErpExtensionsState = {
+          ...extensionsState,
+          coaAccounts: mergeById(extensionsState.coaAccounts, p.coaAccounts, 'merge'),
+          journalVouchers: mergeById(extensionsState.journalVouchers, p.journalVouchers, mode),
+          updatedAt: new Date().toISOString(),
+        };
+        await handleUpdateExtensions(nextExt);
+      }
+
+      const mergedDataset: ErpBackupDataset = {
+        settings,
+        customers: nextCustomers,
+        vendors: nextVendors,
+        products: nextProducts,
+        invoices: nextInvoices,
+        purchaseOrders: nextPOs,
+        expenses: nextExpenses,
+        distributionSales: nextDistSales,
+        stockBatches: nextBatches,
+        itemRates: nextItemRates,
+        customerTargets,
+        investments,
+        cashBookEntries: nextCash,
+        salesReps: nextSalesReps,
+        salesRepTargets,
+        bookerOrders,
+        attendanceLogs,
+        repLocations,
+        recoveryVouchers: nextRecoveries,
+        partyLedgerNotes: nextNotes,
+        salarySlips,
+        ccvs,
+        ccvInvoiceLocks,
+        ccvNotifications,
+        salesmen: nextSalesmen,
+        warehouseReceipts,
+        pharmaReturns: nextReturns,
+        banks: nextBanks,
+      };
+
+      const bundle = buildBackupBundle(mergedDataset, `${actor.displayName} (Devotech Import)`, 'manual');
+      await Promise.allSettled([
+        profile ? saveOfflineDatasetCache(profile.uid, mergedDataset) : Promise.resolve(),
+        saveBackupSnapshotToVault(bundle),
+        saveBackupToServer(bundle),
+      ]);
+
+      const parts: string[] = [];
+      if (options.modules.banks) parts.push(`${p.banks.length} banks`);
+      if (options.modules.customers) parts.push(`${p.customers.length} customers`);
+      if (options.modules.cashbook) parts.push(`${p.cashBookEntries.length} cash/bank entries`);
+      if (options.modules.sales) parts.push(`${p.invoices.length} invoices & ${p.pharmaReturns.length} returns`);
+      if (options.modules.salesmanCredit) parts.push(`${p.salesmen.length} salesmen`);
+      if (options.modules.medRepCredit) parts.push(`${scan.totals.medRepCount} med.reps`);
+      if (options.modules.purchases) parts.push(`${p.purchaseOrders.length} purchases`);
+      if (options.modules.inventory) parts.push(`${p.products.length} items / ${p.stockBatches.length} batches`);
+      if (options.modules.journalVouchers) parts.push(`${p.journalVouchers.length} JVs`);
+
+      return {
+        backupSaved,
+        importedSummary: `Imported (${mode}): ${parts.join(', ')}.`,
+      };
+    },
+    [
+      actor.displayName,
+      attendanceLogs,
+      banks,
+      bookerOrders,
+      cashBookEntries,
+      ccvInvoiceLocks,
+      ccvNotifications,
+      ccvs,
+      customerTargets,
+      customers,
+      distributionSales,
+      expenses,
+      extensionsState,
+      handleUpdateExtensions,
+      investments,
+      invoices,
+      itemRates,
+      partyLedgerNotes,
+      pharmaReturns,
+      products,
+      profile,
+      purchaseOrders,
+      recoveryVouchers,
+      repLocations,
+      salarySlips,
+      salesRepTargets,
+      salesReps,
+      salesmen,
+      settings,
+      stockBatches,
+      vendors,
+      warehouseReceipts,
+    ]
+  );
+
   // Auto-flush offline outbox when internet returns and refresh multi-device updates when returning to foreground
   useEffect(() => {
     const onOnline = () => {
@@ -1488,6 +1670,7 @@ function ErpWorkspace() {
       ccvNotifications,
       warehouseReceipts,
       pharmaReturns,
+      banks,
     };
   }, [
     settings,
@@ -1516,6 +1699,7 @@ function ErpWorkspace() {
     ccvNotifications,
     warehouseReceipts,
     pharmaReturns,
+    banks,
   ]);
 
   // Trigger browser alert & chime once per newly arrived unseen warehouse CCV notification
@@ -3316,6 +3500,23 @@ function ErpWorkspace() {
 
           {activeModule === 'audit' && canAccessModule(effectiveRole, 'audit') && (
             <AuditTrailView />
+          )}
+
+          {activeModule === 'repo_sync' && canAccessModule(effectiveRole, 'repo_sync', customModules) && (
+            <RepoSyncView role={effectiveRole} />
+          )}
+
+          {activeModule === 'devotech_import' && canAccessModule(effectiveRole, 'devotech_import', customModules) && (
+            <DevotechImportView
+              role={effectiveRole}
+              actorName={actor.displayName}
+              onApplyImport={handleApplyDevotechImport}
+              onNavigateModule={(mod) => setActiveModule(mod)}
+              onExportCurrentJson={() => {
+                if (!latestBackupDatasetRef.current) return;
+                downloadBackupJson(buildBackupBundle(latestBackupDatasetRef.current, actor.displayName, 'manual'));
+              }}
+            />
           )}
 
           {activeModule === 'backup' && canAccessModule(effectiveRole, 'backup', customModules) && (

@@ -37,6 +37,36 @@ const MODULE_RICH_META: Record<
   ModuleId,
   { subtitle: string; keywords: string[]; categoryOverride?: FeatureSearchCategory }
 > = {
+  repo_sync: {
+    subtitle: 'One-click two-way GitHub sync between Paracha (YASIR915) and local repo',
+    keywords: [
+      'github',
+      'repo sync',
+      'two way sync',
+      'paracha sync',
+      'pull updates',
+      'push updates',
+      'pull request',
+      'sync command',
+      'y1',
+    ],
+  },
+  devotech_import: {
+    subtitle: '2-Point Devotech PostgreSQL backup importer (.sql / .sql.gz stream + split files) with opening balance roll-forward',
+    keywords: [
+      'devotech',
+      'sql import',
+      'devotech import',
+      'pg_dump',
+      'pg_restore',
+      'backup import',
+      'upload backup',
+      'migration',
+      'sql.gz',
+      '69mb',
+      'd3',
+    ],
+  },
   credit_policy: {
     subtitle: 'Med.Rep, Salesman & Party credit limits plus Monthly Closing Day ledger-clear lock',
     keywords: [

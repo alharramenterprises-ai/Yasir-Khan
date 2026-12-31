@@ -1,6 +1,7 @@
 import * as XLSX from 'xlsx';
 import {
   AttendanceLog,
+  BankAccount,
   BookerOrder,
   CashBookEntry,
   CCVDocument,
@@ -58,6 +59,7 @@ export interface ErpBackupDataset {
   salesmen?: SalesmanDocument[];
   warehouseReceipts?: WarehouseStockReceipt[];
   pharmaReturns?: PharmaReturn[];
+  banks?: BankAccount[];
 }
 
 export type BackupTrigger = 'auto_30m' | 'auto_15m' | 'manual' | 'pre_update';
@@ -167,7 +169,8 @@ export function countDatasetRecords(data: ErpBackupDataset): number {
     (data.ccvs?.length || 0) +
     (data.ccvInvoiceLocks?.length || 0) +
     (data.ccvNotifications?.length || 0) +
-    (data.salesmen?.length || 0)
+    (data.salesmen?.length || 0) +
+    (data.banks?.length || 0)
   );
 }
 
@@ -372,6 +375,7 @@ export async function parseBackupJsonFile(file: File): Promise<ErpBackupBundle> 
       recoveryVouchers: Array.isArray(parsed.data.recoveryVouchers) ? parsed.data.recoveryVouchers : [],
       partyLedgerNotes: Array.isArray(parsed.data.partyLedgerNotes) ? parsed.data.partyLedgerNotes : [],
       salarySlips: Array.isArray(parsed.data.salarySlips) ? parsed.data.salarySlips : [],
+      banks: Array.isArray(parsed.data.banks) ? parsed.data.banks : undefined,
     },
   };
 }

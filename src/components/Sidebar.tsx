@@ -54,6 +54,7 @@ import {
   Mail,
   ShieldCheck,
   FileArchive,
+  GitCompare,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ALL_MODULES_META, CCVMenuLabel, ModuleId, UserRole } from '../types/erp';
@@ -246,6 +247,8 @@ export function Sidebar({
         { id: 'fleet_compliance', label: 'Fleet, Certs & Narcotics', icon: Fuel },
         { id: 'audit', label: 'Audit Trail', icon: ShieldAlert },
         { id: 'backup', label: 'Auto-Backup (30m)', icon: Database },
+        { id: 'devotech_import', label: 'Devotech SQL Importer', icon: Database },
+        { id: 'repo_sync', label: 'Two-Way GitHub Sync', icon: GitCompare },
         { id: 'settings', label: 'Org Settings', icon: Settings },
       ],
     },

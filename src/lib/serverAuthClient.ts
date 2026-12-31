@@ -34,6 +34,11 @@ import {
   type AutoMailSendLog,
   type PreparedAutoMailPayload,
 } from './autoMailEngine';
+import type {
+  RepoSyncDirection,
+  RepoSyncPrResult,
+  RepoSyncStatusPayload,
+} from './repoSyncEngine';
 
 export interface StaffVaultRecord extends StaffCredentialView {
   passwordSalt: string;
@@ -923,6 +928,17 @@ export async function sendAutoMailBatch(items: PreparedAutoMailPayload[]): Promi
   return apiFetch('/api/erp/automail/send', {
     method: 'POST',
     body: JSON.stringify({ items }),
+  });
+}
+
+export async function fetchRepoSyncStatus(): Promise<RepoSyncStatusPayload> {
+  return apiFetch<RepoSyncStatusPayload>('/api/erp/repo-sync/status');
+}
+
+export async function createRepoSyncPr(direction: RepoSyncDirection): Promise<RepoSyncPrResult> {
+  return apiFetch<RepoSyncPrResult>('/api/erp/repo-sync/create-pr', {
+    method: 'POST',
+    body: JSON.stringify({ direction }),
   });
 }
 

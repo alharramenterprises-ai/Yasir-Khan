@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import nodemailer from 'nodemailer';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
@@ -71,6 +72,10 @@ import {
   type RepoSyncStatusPayload,
 } from './src/lib/repoSyncEngine.ts';
 import { getCustomDomainOrigins, isValidDomain, normalizeDomainInput } from './src/lib/domainUtils.ts';
+import {
+  isBlockedByPortalReadOnly,
+  PORTAL_READ_ONLY_MESSAGE,
+} from './src/lib/devotechPortalMode.ts';
 import type {
   CCVDocument,
   CCVInvoiceLock,
@@ -235,10 +240,12 @@ interface PersistedServerState {
     salesmen?: SalesmanDocument[];
     warehouseReceipts?: unknown[];
     pharmaReturns?: unknown[];
+    banks?: unknown[];
     fieldRecoveries?: unknown[];
     routeBreadcrumbs?: unknown[];
     shopCheckIns?: unknown[];
     trackingAlerts?: unknown[];
+    devotechMeta?: Record<string, unknown> | null;
     lastSyncedAt?: string;
     syncedBy?: string;
   };
@@ -251,6 +258,7 @@ interface PersistedServerState {
   creditPolicy?: CreditPolicyConfig;
   autoMailRules?: AutoMailRecipientRule[];
   autoMailLogs?: AutoMailSendLog[];
+  devotechPortalReadOnly?: boolean;
 }
 
 function ensureDataDir() {
@@ -296,6 +304,10 @@ function loadState(): PersistedServerState {
       creditPolicy: sanitizeCreditPolicy(parsed.creditPolicy),
       autoMailRules: Array.isArray(parsed.autoMailRules) ? parsed.autoMailRules : [],
       autoMailLogs: Array.isArray(parsed.autoMailLogs) ? parsed.autoMailLogs : [],
+      devotechPortalReadOnly:
+        typeof parsed.devotechPortalReadOnly === 'boolean'
+          ? parsed.devotechPortalReadOnly
+          : Boolean((parsed.workspace?.devotechMeta as { replaceAll?: boolean } | null | undefined)?.replaceAll),
     };
   } catch {
     return {
@@ -570,7 +582,7 @@ async function createServer() {
   const app = express();
   const httpServer = http.createServer(app);
   app.set('trust proxy', true);
-  app.use(express.json({ limit: '50mb' }));
+  app.use(express.json({ limit: '120mb' }));
 
   // Allow native Capacitor APK WebViews to call /api/* on this server when VITE_API_BASE_URL is configured
   const CAPACITOR_ALLOWED_ORIGINS = new Set<string>([
@@ -599,6 +611,22 @@ async function createServer() {
           res.status(204).end();
           return;
         }
+      }
+    }
+    next();
+  });
+
+  // Devotech Portal Read-Only Guard: block operational entry mutations while keeping reads, exports, auth, and SQL imports open
+  app.use('/api/erp', (req: Request, res: Response, next: NextFunction) => {
+    const cleanPath = (req.originalUrl || req.path || '').split('?')[0];
+    if (isBlockedByPortalReadOnly(req.method, cleanPath)) {
+      const state = loadState();
+      if (state.devotechPortalReadOnly) {
+        res.status(423).json({
+          error: PORTAL_READ_ONLY_MESSAGE,
+          portalReadOnly: true,
+        });
+        return;
       }
     }
     next();
@@ -1102,22 +1130,37 @@ async function createServer() {
     res.json({ deleted: true });
   });
 
-  // Admin: Sync live Firestore ERP dataset mirror to server for username/password sessions
-  app.post('/api/erp/sync', async (req: Request, res: Response) => {
-    const caller = await resolveCaller(req);
-    if (!caller || (caller.role !== 'admin' && caller.role !== 'manager')) {
-      res.status(403).json({ error: 'Authorized Admin or Manager required to sync workspace.' });
-      return;
-    }
-    const ds = req.body?.dataset;
-    if (!ds || typeof ds !== 'object') {
-      res.status(400).json({ error: 'Invalid dataset payload.' });
-      return;
+  const applyWorkspaceSync = (
+    ds: Record<string, unknown>,
+    caller: { uid: string; role: string; displayName: string },
+    sourceClientId?: string,
+    forceDevotechReplace = false
+  ): { status: number; body: Record<string, unknown> } => {
+    const state = loadState();
+    const existingDevoMeta = state.workspace.devotechMeta as { importedAt?: string } | null | undefined;
+    const incomingDevoMeta =
+      ds.devotechMeta && typeof ds.devotechMeta === 'object'
+        ? (ds.devotechMeta as { importedAt?: string })
+        : null;
+    const existingDevoMs = existingDevoMeta?.importedAt ? Date.parse(existingDevoMeta.importedAt) || 0 : 0;
+    const incomingDevoMs = incomingDevoMeta?.importedAt ? Date.parse(incomingDevoMeta.importedAt) || 0 : 0;
+
+    if (!forceDevotechReplace && existingDevoMs > 0 && incomingDevoMs < existingDevoMs) {
+      return {
+        status: 200,
+        body: {
+          synced: false,
+          skippedStale: true,
+          serverImportedAt: existingDevoMeta?.importedAt || null,
+          pendingCount: state.pendingMutations.length,
+        },
+      };
     }
 
-    const state = loadState();
+    const replaceAll = Boolean(forceDevotechReplace && (incomingDevoMeta as { replaceAll?: boolean } | null)?.replaceAll);
+
     state.workspace = {
-      settings: ds.settings,
+      settings: (ds.settings as Record<string, unknown> | undefined) || state.workspace.settings,
       customers: Array.isArray(ds.customers) ? ds.customers : [],
       vendors: Array.isArray(ds.vendors) ? ds.vendors : [],
       products: Array.isArray(ds.products) ? ds.products : [],
@@ -1138,27 +1181,52 @@ async function createServer() {
       recoveryVouchers: Array.isArray(ds.recoveryVouchers) ? ds.recoveryVouchers : [],
       partyLedgerNotes: Array.isArray(ds.partyLedgerNotes) ? ds.partyLedgerNotes : [],
       salarySlips: Array.isArray(ds.salarySlips) ? ds.salarySlips : [],
-      ccvs: Array.isArray(ds.ccvs) ? ds.ccvs : state.workspace.ccvs || [],
-      ccvInvoiceLocks: Array.isArray(ds.ccvInvoiceLocks) ? ds.ccvInvoiceLocks : state.workspace.ccvInvoiceLocks || [],
-      ccvCounters: state.workspace.ccvCounters || {},
-      ccvNotifications: Array.isArray(ds.ccvNotifications) ? ds.ccvNotifications : state.workspace.ccvNotifications || [],
-      salesmen: Array.isArray(ds.salesmen) ? ds.salesmen : state.workspace.salesmen || [],
+      ccvs: Array.isArray(ds.ccvs) ? ds.ccvs : replaceAll ? [] : state.workspace.ccvs || [],
+      ccvInvoiceLocks: Array.isArray(ds.ccvInvoiceLocks)
+        ? ds.ccvInvoiceLocks
+        : replaceAll
+        ? []
+        : state.workspace.ccvInvoiceLocks || [],
+      ccvCounters: replaceAll ? {} : state.workspace.ccvCounters || {},
+      ccvNotifications: Array.isArray(ds.ccvNotifications)
+        ? ds.ccvNotifications
+        : replaceAll
+        ? []
+        : state.workspace.ccvNotifications || [],
+      salesmen: Array.isArray(ds.salesmen) ? ds.salesmen : replaceAll ? [] : state.workspace.salesmen || [],
       warehouseReceipts: Array.isArray(ds.warehouseReceipts)
         ? ds.warehouseReceipts
+        : replaceAll
+        ? []
         : state.workspace.warehouseReceipts || [],
       pharmaReturns: Array.isArray(ds.pharmaReturns)
         ? ds.pharmaReturns
+        : replaceAll
+        ? []
         : state.workspace.pharmaReturns || [],
+      banks: Array.isArray(ds.banks) ? ds.banks : replaceAll ? [] : state.workspace.banks || [],
+      fieldRecoveries: state.workspace.fieldRecoveries || [],
+      routeBreadcrumbs: state.workspace.routeBreadcrumbs || [],
+      shopCheckIns: state.workspace.shopCheckIns || [],
+      trackingAlerts: state.workspace.trackingAlerts || [],
+      devotechMeta: incomingDevoMeta || (forceDevotechReplace ? null : state.workspace.devotechMeta || null),
       lastSyncedAt: new Date().toISOString(),
       syncedBy: caller.uid,
     };
-    const sourceClientId =
-      typeof req.body?.sourceClientId === 'string' && /^[a-z0-9_-]{6,40}$/i.test(req.body.sourceClientId)
-        ? req.body.sourceClientId
-        : undefined;
-    saveState(state);
+
+    try {
+      saveState(state);
+    } catch (err) {
+      return {
+        status: 500,
+        body: {
+          error: `Failed to persist workspace on server: ${err instanceof Error ? err.message : 'disk write error'}`,
+        },
+      };
+    }
+
     const nowMs = Date.now();
-    if (nowMs - lastWorkspaceSyncBroadcastAt > 5000) {
+    if (nowMs - lastWorkspaceSyncBroadcastAt > 5000 || forceDevotechReplace) {
       lastWorkspaceSyncBroadcastAt = nowMs;
       broadcastLiveEvent({
         module: 'workspace',
@@ -1168,7 +1236,138 @@ async function createServer() {
         sourceClientId,
       });
     }
-    res.json({ synced: true, pendingCount: state.pendingMutations.length });
+    return {
+      status: 200,
+      body: {
+        synced: true,
+        pendingCount: state.pendingMutations.length,
+        customers: state.workspace.customers?.length || 0,
+        invoices: state.workspace.invoices?.length || 0,
+        cashBookEntries: state.workspace.cashBookEntries?.length || 0,
+        banks: state.workspace.banks?.length || 0,
+      },
+    };
+  };
+
+  // Admin: Sync live Firestore ERP dataset mirror to server for username/password sessions
+  app.post('/api/erp/sync', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller || (caller.role !== 'admin' && caller.role !== 'manager')) {
+      res.status(403).json({ error: 'Authorized Admin or Manager required to sync workspace.' });
+      return;
+    }
+    const ds = req.body?.dataset as Record<string, unknown> | undefined;
+    if (!ds || typeof ds !== 'object') {
+      res.status(400).json({ error: 'Invalid dataset payload.' });
+      return;
+    }
+    const sourceClientId =
+      typeof req.body?.sourceClientId === 'string' && /^[a-z0-9_-]{6,40}$/i.test(req.body.sourceClientId)
+        ? req.body.sourceClientId
+        : undefined;
+    const forceDevotechReplace = Boolean(req.body?.forceDevotechReplace) && caller.role === 'admin';
+    const result = applyWorkspaceSync(ds, caller, sourceClientId, forceDevotechReplace);
+    res.status(result.status).json(result.body);
+  });
+
+  // Admin: Gzipped workspace upload (compresses 30-45 MB Devotech dump down to ~2.5 MB, safely under Cloud Run 32 MB cap)
+  app.post(
+    '/api/erp/sync-gzip',
+    express.raw({ type: ['application/gzip', 'application/octet-stream'], limit: '50mb' }),
+    async (req: Request, res: Response) => {
+      const caller = await resolveCaller(req);
+      if (!caller || caller.role !== 'admin') {
+        res.status(403).json({ error: 'Administrator access required for gzipped Devotech sync.' });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Empty gzip payload received.' });
+        return;
+      }
+      let parsed: { dataset?: Record<string, unknown>; sourceClientId?: string; forceDevotechReplace?: boolean };
+      try {
+        const inflated = zlib.gunzipSync(req.body, { maxOutputLength: 150 * 1024 * 1024 });
+        parsed = JSON.parse(inflated.toString('utf8'));
+      } catch (err) {
+        res.status(400).json({
+          error: `Invalid gzipped workspace JSON: ${err instanceof Error ? err.message : 'decompress failed'}`,
+        });
+        return;
+      }
+      if (!parsed.dataset || typeof parsed.dataset !== 'object') {
+        res.status(400).json({ error: 'Gzip payload missing dataset object.' });
+        return;
+      }
+      const sourceClientId =
+        typeof parsed.sourceClientId === 'string' && /^[a-z0-9_-]{6,40}$/i.test(parsed.sourceClientId)
+          ? parsed.sourceClientId
+          : undefined;
+      const result = applyWorkspaceSync(parsed.dataset, caller, sourceClientId, Boolean(parsed.forceDevotechReplace));
+      res.status(result.status).json(result.body);
+    }
+  );
+
+  // Lightweight Devotech snapshot status check (<250 bytes)
+  app.get('/api/erp/devotech-status', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const state = loadState();
+    const ws = state.workspace || {};
+    const meta = ws.devotechMeta as { importedAt?: string; sourceFiles?: string[]; replaceAll?: boolean } | null | undefined;
+    res.json({
+      hasSnapshot: Boolean(meta?.importedAt),
+      importedAt: meta?.importedAt || null,
+      replaceAll: Boolean(meta?.replaceAll),
+      portalReadOnly: Boolean(state.devotechPortalReadOnly),
+      sourceFiles: Array.isArray(meta?.sourceFiles) ? meta.sourceFiles : [],
+      counts: {
+        customers: Array.isArray(ws.customers) ? ws.customers.length : 0,
+        invoices: Array.isArray(ws.invoices) ? ws.invoices.length : 0,
+        distributionSales: Array.isArray(ws.distributionSales) ? ws.distributionSales.length : 0,
+        cashBookEntries: Array.isArray(ws.cashBookEntries) ? ws.cashBookEntries.length : 0,
+        recoveryVouchers: Array.isArray(ws.recoveryVouchers) ? ws.recoveryVouchers.length : 0,
+        banks: Array.isArray(ws.banks) ? ws.banks.length : 0,
+        products: Array.isArray(ws.products) ? ws.products.length : 0,
+        stockBatches: Array.isArray(ws.stockBatches) ? ws.stockBatches.length : 0,
+        pharmaReturns: Array.isArray(ws.pharmaReturns) ? ws.pharmaReturns.length : 0,
+      },
+    });
+  });
+
+  // Devotech Portal Read-Only Mode status & admin toggle
+  app.get('/api/erp/portal-mode', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const state = loadState();
+    res.json({ readOnly: Boolean(state.devotechPortalReadOnly) });
+  });
+
+  app.post('/api/erp/portal-mode', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller || caller.role !== 'admin') {
+      res.status(403).json({ error: 'Administrator access required to change Devotech Portal Mode.' });
+      return;
+    }
+    if (typeof req.body?.readOnly !== 'boolean') {
+      res.status(400).json({ error: 'readOnly boolean flag is required.' });
+      return;
+    }
+    const state = loadState();
+    state.devotechPortalReadOnly = req.body.readOnly;
+    saveState(state);
+    broadcastLiveEvent({
+      module: 'workspace',
+      action: 'portal.mode',
+      actorUid: caller.uid,
+      actorName: caller.displayName,
+    });
+    res.json({ readOnly: Boolean(state.devotechPortalReadOnly) });
   });
 
   // Manager/Admin: Non-sensitive staff roster (so Attendance Sheet includes Admin, Managers, Yasir, & MRs)
@@ -1192,21 +1391,14 @@ async function createServer() {
     res.json({ roster });
   });
 
-  // Authenticated Staff (Manager / MR / Admin): Fetch server workspace snapshot strictly filtered by role
-  app.get('/api/erp/workspace', async (req: Request, res: Response) => {
-    const caller = await resolveCaller(req);
-    if (!caller) {
-      res.status(401).json({ error: 'Authentication required.' });
-      return;
-    }
-
+  const buildFilteredWorkspaceResponse = (caller: { uid: string; role: string; repId?: string }) => {
     const state = loadState();
     const ws = state.workspace || {};
     const canSeeRates = caller.role === 'admin' || caller.role === 'manager';
     const isAdminUser = caller.role === 'admin';
     const isMrEmployee = caller.role === 'employee';
 
-    res.json({
+    return {
       dataset: {
         settings: ws.settings || null,
         customers: ws.customers || [],
@@ -1323,9 +1515,42 @@ async function createServer() {
               return rec.returnType === 'sales_return' || rec.createdBy === caller.uid;
             })
           : ws.pharmaReturns || [],
+        banks: isMrEmployee ? [] : ws.banks || [],
+        devotechMeta: ws.devotechMeta || null,
       },
       lastSyncedAt: ws.lastSyncedAt || null,
-    });
+    };
+  };
+
+  // Authenticated Staff (Manager / MR / Admin): Fetch server workspace snapshot strictly filtered by role
+  app.get('/api/erp/workspace', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    res.json(buildFilteredWorkspaceResponse(caller));
+  });
+
+  // Gzipped workspace download (keeps large 30-50 MB Devotech datasets at ~2.5 MB, safely under Cloud Run 32 MB limit)
+  app.get('/api/erp/workspace-gz', async (req: Request, res: Response) => {
+    const caller = await resolveCaller(req);
+    if (!caller) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const payload = buildFilteredWorkspaceResponse(caller);
+      const gz = zlib.gzipSync(Buffer.from(JSON.stringify(payload), 'utf8'));
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', String(gz.length));
+      res.send(gz);
+    } catch (err) {
+      res.status(500).json({
+        error: `Failed to compress workspace snapshot: ${err instanceof Error ? err.message : 'gzip error'}`,
+      });
+    }
   });
 
   // Booker Cash Recovery Requests (Booker submits as pending; Computer Operator / Admin approves or rejects)

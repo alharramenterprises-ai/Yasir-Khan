@@ -24,6 +24,7 @@ import {
 import {
   buildDevotechCmdRecipes,
   DevotechApplyMode,
+  DevotechCleanupFilter,
   DevotechDateFilter,
   DevotechDatePreset,
   DevotechDumpCollector,
@@ -37,6 +38,7 @@ import { ModuleId, UserRole } from '../../types/erp';
 
 export interface DevotechApplyOptions {
   applyMode: DevotechApplyMode;
+  fullTakeover: boolean;
   modules: Record<DevotechModuleKey, boolean>;
   createSafetyBackup: boolean;
 }
@@ -46,10 +48,16 @@ interface DevotechImportViewProps {
   actorName: string;
   onApplyImport: (scan: DevotechScanResult, options: DevotechApplyOptions) => Promise<{
     backupSaved: boolean;
+    offlineSaved?: boolean;
+    serverSynced?: boolean;
+    serverSyncError?: string;
     importedSummary: string;
   }>;
   onNavigateModule: (mod: ModuleId) => void;
   onExportCurrentJson?: () => void;
+  portalReadOnly?: boolean;
+  togglingPortalMode?: boolean;
+  onTogglePortalReadOnly?: (nextReadOnly: boolean) => Promise<void>;
 }
 
 type PreviewTab = 'banks' | 'customers' | 'salesmen' | 'medreps' | 'tables';
@@ -95,6 +103,9 @@ export function DevotechImportView({
   onApplyImport,
   onNavigateModule,
   onExportCurrentJson,
+  portalReadOnly = false,
+  togglingPortalMode = false,
+  onTogglePortalReadOnly,
 }: DevotechImportViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadMode, setUploadMode] = useState<DevotechUploadMode>('full_dump');
@@ -107,6 +118,12 @@ export function DevotechImportView({
     fromDate: '',
     toDate: '',
   });
+  const [cleanupFilter, setCleanupFilter] = useState<DevotechCleanupFilter>({
+    ignoreInactive: true,
+    ignoreDormantBeforeDate: '2026-07-01',
+    ignoreZeroStockBatches: true,
+  });
+  const [dormantEnabled, setDormantEnabled] = useState(true);
 
   const [scanning, setScanning] = useState(false);
   const [progress, setProgress] = useState<DevotechProgress | null>(null);
@@ -116,10 +133,17 @@ export function DevotechImportView({
 
   const [previewTab, setPreviewTab] = useState<PreviewTab>('banks');
   const [applyMode, setApplyMode] = useState<DevotechApplyMode>('replace');
+  const [fullTakeover, setFullTakeover] = useState(true);
   const [modules, setModules] = useState<Record<DevotechModuleKey, boolean>>(DEFAULT_MODULES);
   const [createSafetyBackup, setCreateSafetyBackup] = useState(true);
   const [applying, setApplying] = useState(false);
-  const [applyDone, setApplyDone] = useState<{ backupSaved: boolean; importedSummary: string } | null>(null);
+  const [applyDone, setApplyDone] = useState<{
+    backupSaved: boolean;
+    offlineSaved?: boolean;
+    serverSynced?: boolean;
+    serverSyncError?: string;
+    importedSummary: string;
+  } | null>(null);
 
   const recipes = useMemo(() => buildDevotechCmdRecipes(backupPathInput.trim() || 'E:\\Devomanager\\backup\\YOUR_BACKUP.backup'), [backupPathInput]);
 
@@ -145,14 +169,30 @@ export function DevotechImportView({
     }
   };
 
-  const runScan = async (files: File[], nextFilter: DevotechDateFilter = dateFilter) => {
+  const effectiveCleanup = (cf: DevotechCleanupFilter = cleanupFilter, dormOn: boolean = dormantEnabled): DevotechCleanupFilter => ({
+    ignoreInactive: cf.ignoreInactive,
+    ignoreDormantBeforeDate: dormOn ? cf.ignoreDormantBeforeDate : '',
+    ignoreZeroStockBatches: cf.ignoreZeroStockBatches,
+  });
+
+  const runScan = async (
+    files: File[],
+    nextFilter: DevotechDateFilter = dateFilter,
+    nextCleanup: DevotechCleanupFilter = effectiveCleanup()
+  ) => {
     if (files.length === 0) return;
     setScanning(true);
     setScanError(null);
     setApplyDone(null);
     setProgress(null);
     try {
-      const result = await scanDevotechSqlFiles(files, nextFilter, (p) => setProgress(p), actorName || 'Devotech Import');
+      const result = await scanDevotechSqlFiles(
+        files,
+        nextFilter,
+        (p) => setProgress(p),
+        actorName || 'Devotech Import',
+        nextCleanup
+      );
       setCollector(result.collector);
       setScan(result.scan);
       setSelectedFiles(files);
@@ -182,7 +222,21 @@ export function DevotechImportView({
     const next: DevotechDateFilter = { preset, fromDate, toDate };
     setDateFilter(next);
     if (collector) {
-      const updated = collector.buildScanResult(next, actorName || 'Devotech Import');
+      const updated = collector.buildScanResult(next, actorName || 'Devotech Import', effectiveCleanup());
+      setScan(updated);
+      setApplyDone(null);
+    }
+  };
+
+  const handleCleanupChange = (nextCf: DevotechCleanupFilter, nextDormOn: boolean = dormantEnabled) => {
+    setCleanupFilter(nextCf);
+    setDormantEnabled(nextDormOn);
+    if (collector) {
+      const updated = collector.buildScanResult(
+        dateFilter,
+        actorName || 'Devotech Import',
+        effectiveCleanup(nextCf, nextDormOn)
+      );
       setScan(updated);
       setApplyDone(null);
     }
@@ -204,6 +258,7 @@ export function DevotechImportView({
     try {
       const res = await onApplyImport(scan, {
         applyMode,
+        fullTakeover: applyMode === 'replace' && fullTakeover,
         modules,
         createSafetyBackup,
       });
@@ -245,6 +300,54 @@ export function DevotechImportView({
           </button>
         )}
       </section>
+
+      {/* Portal Read-Only Mode Switch */}
+      {onTogglePortalReadOnly && (
+        <section
+          className={`border rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 ${
+            portalReadOnly
+              ? 'bg-amber-50 border-amber-300 text-amber-950'
+              : 'bg-slate-50 border-slate-200 text-slate-800'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck
+              className={`w-4 h-4 mt-0.5 shrink-0 ${portalReadOnly ? 'text-amber-700' : 'text-slate-600'}`}
+            />
+            <div>
+              <div className="text-xs font-bold">
+                Devotech Portal Mode (Read-Only):{' '}
+                <span className={portalReadOnly ? 'text-amber-800' : 'text-emerald-700'}>
+                  {portalReadOnly ? 'ON — New Entries Band Hain' : 'OFF — Normal Entry Mode'}
+                </span>
+              </div>
+              <p className="text-[11px] opacity-85 mt-0.5">
+                {portalReadOnly
+                  ? 'Abhi is system mein Invoice, Cash Book, Recovery, Purchase, Stock, Returns aur CCV ki new entries off hain. Sirf Reports, Exports, aur Devotech SQL upload active hain.'
+                  : 'New entries allowed hain. Agar is system ko sirf Devotech Reporting Portal ke tor par chalana ho to Read-Only Mode ON kar dein.'}
+              </p>
+            </div>
+          </div>
+          {role === 'admin' && (
+            <button
+              type="button"
+              disabled={togglingPortalMode}
+              onClick={() => void onTogglePortalReadOnly(!portalReadOnly)}
+              className={`px-3.5 py-2 rounded-lg text-xs font-semibold shrink-0 disabled:opacity-50 ${
+                portalReadOnly
+                  ? 'bg-white border border-amber-400 text-amber-900 hover:bg-amber-100'
+                  : 'bg-amber-600 text-white hover:bg-amber-700'
+              }`}
+            >
+              {togglingPortalMode
+                ? 'Updating...'
+                : portalReadOnly
+                ? 'Entries On Karein'
+                : 'Read-Only Portal ON Karein'}
+            </button>
+          )}
+        </section>
+      )}
 
       {/* 2-Point Mode Switch */}
       <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -299,7 +402,7 @@ export function DevotechImportView({
             <input
               ref={fileInputRef}
               type="file"
-              accept=".sql,.gz,.txt"
+              accept=".sql,.gz,.gzip,.txt"
               multiple={uploadMode === 'split_files'}
               className="hidden"
               onChange={(e) => handleFilesSelected(e.target.files)}
@@ -331,8 +434,8 @@ export function DevotechImportView({
                 <Upload className="w-7 h-7 text-slate-500 mx-auto" />
                 <div className="text-sm font-bold text-slate-900">
                   {uploadMode === 'full_dump'
-                    ? 'Yahan .sql ya .sql.gz file drop karein (ya click karein)'
-                    : 'Split .sql files ek saath ya ek-ek kar ke select karein'}
+                    ? 'Yahan .sql.gz, .gzip ya .sql file drop karein (auto-detect)'
+                    : 'Split .sql / .sql.gz files ek saath ya ek-ek kar ke select karein'}
                 </div>
                 <div className="text-xs text-slate-500">
                   Step 1 sirf <span className="font-semibold text-slate-700">Dry-Run Check &amp; Preview</span> karega — aap ke Confirm kiye baghair koi data save nahi hoga.
@@ -352,6 +455,68 @@ export function DevotechImportView({
                 )}
               </div>
             )}
+          </div>
+
+          {/* Cleanup Filter Controls (Default ON: Ignore Inactive, No Txn After June 30, Zero-Stock Batches) */}
+          <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-bold text-slate-900">Import Cleanup Filters (Auto-Ignore)</div>
+              <span className="text-[11px] font-medium text-emerald-700">
+                Change karne par preview foran update hota hai
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <label className="flex items-start gap-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cleanupFilter.ignoreInactive}
+                  onChange={(e) => handleCleanupChange({ ...cleanupFilter, ignoreInactive: e.target.checked })}
+                  className="mt-0.5 rounded border-slate-300"
+                />
+                <span>
+                  <strong className="block text-slate-900">Inactive records ignore karein</strong>
+                  <span className="text-[11px] text-slate-500">active = false (parties, staff, items, companies)</span>
+                </span>
+              </label>
+
+              <div className="flex flex-col gap-1.5 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg p-2.5">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={dormantEnabled}
+                    onChange={(e) => handleCleanupChange(cleanupFilter, e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300"
+                  />
+                  <span>
+                    <strong className="block text-slate-900">June ke baad zero transaction ignore</strong>
+                    <span className="text-[11px] text-slate-500">Cutoff date se pehle band accounts skip honge</span>
+                  </span>
+                </label>
+                {dormantEnabled && (
+                  <input
+                    type="date"
+                    value={cleanupFilter.ignoreDormantBeforeDate}
+                    onChange={(e) =>
+                      handleCleanupChange({ ...cleanupFilter, ignoreDormantBeforeDate: e.target.value || '2026-07-01' }, true)
+                    }
+                    className="ml-6 px-2 py-1 text-[11px] font-mono border border-slate-300 rounded-md w-fit"
+                  />
+                )}
+              </div>
+
+              <label className="flex items-start gap-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={cleanupFilter.ignoreZeroStockBatches}
+                  onChange={(e) => handleCleanupChange({ ...cleanupFilter, ignoreZeroStockBatches: e.target.checked })}
+                  className="mt-0.5 rounded border-slate-300"
+                />
+                <span>
+                  <strong className="block text-slate-900">Zero-stock batches ignore karein</strong>
+                  <span className="text-[11px] text-slate-500">rmn = 0 (khali / purani batches skip)</span>
+                </span>
+              </label>
+            </div>
           </div>
 
           {/* 1-Line Windows CMD Generator */}
@@ -376,10 +541,16 @@ export function DevotechImportView({
               {uploadMode === 'full_dump' ? (
                 <div className="space-y-2.5">
                   <CmdBox
-                    label="Option A (Best — Compressed .sql.gz, size 5–10× chhota):"
+                    label="Option A1 (Best — .backup → .sql → byte-safe .sql.gz, size 8–10× chhota):"
                     cmd={recipes.gzipFullCmd}
                     copied={copiedKey === 'gzip'}
                     onCopy={() => void handleCopy('gzip', recipes.gzipFullCmd)}
+                  />
+                  <CmdBox
+                    label="Option A2 (Agar .sql pehle ban chuki hai → sirf .sql.gz banayein):"
+                    cmd={recipes.compressExistingSqlCmd}
+                    copied={copiedKey === 'gzip_existing'}
+                    onCopy={() => void handleCopy('gzip_existing', recipes.compressExistingSqlCmd)}
                   />
                   <CmdBox
                     label="Option B (Seedhi Full .sql file — chunked stream mein chal jayegi):"
@@ -562,7 +733,52 @@ export function DevotechImportView({
             <span>Batches: <strong className="text-slate-900 font-mono">{scan.totals.batchCount}</strong></span>
             <span>JVs: <strong className="text-slate-900 font-mono">{scan.totals.jvCount}</strong></span>
             <span>Sales Lines: <strong className="text-slate-900 font-mono">{scan.totals.salesLineCount.toLocaleString('en-US')}</strong></span>
+            <span>WHT Included: <strong className="text-slate-900 font-mono">{fmtPkr(scan.totals.salesWhtTotal)}</strong></span>
+            <span>Bank Withdrawals: <strong className="text-slate-900 font-mono">{scan.totals.bankWithdrawalCount}</strong></span>
           </div>
+
+          {/* Skipped Summary & Headled Reconciliation Check */}
+          {(scan.skippedStats.partiesSkipped > 0 ||
+            scan.skippedStats.itemsSkipped > 0 ||
+            scan.skippedStats.zeroStockBatchesSkipped > 0 ||
+            scan.totals.reconciliationAdjustmentCount > 0) && (
+            <section className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+              <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1.5">
+                <div className="font-bold text-slate-900">Skipped (Inactive / No Post-Cutoff Txn / 0-Stock)</div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-700">
+                  <span>Parties: <strong className="font-mono text-slate-900">{scan.skippedStats.partiesSkipped}</strong> / {scan.skippedStats.partiesTotal}</span>
+                  <span>Salesmen: <strong className="font-mono text-slate-900">{scan.skippedStats.salesmenSkipped}</strong></span>
+                  <span>Med.Reps: <strong className="font-mono text-slate-900">{scan.skippedStats.medRepsSkipped}</strong></span>
+                  <span>Companies: <strong className="font-mono text-slate-900">{scan.skippedStats.vendorsSkipped}</strong></span>
+                  <span>Items: <strong className="font-mono text-slate-900">{scan.skippedStats.itemsSkipped}</strong></span>
+                  <span>0-Stock Batches: <strong className="font-mono text-slate-900">{scan.skippedStats.zeroStockBatchesSkipped}</strong></span>
+                </div>
+                <div className="text-[11px] text-slate-600">
+                  Skipped Parties Balance: <strong className="font-mono text-slate-900">{fmtPkr(scan.skippedStats.skippedPartyBalance)}</strong>
+                  {scan.skippedStats.partiesInactiveWithRecentTxn > 0 && (
+                    <span className="text-amber-700 ml-2">
+                      ({scan.skippedStats.partiesInactiveWithRecentTxn} inactive parties mein recent txn tha)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-3 space-y-1.5">
+                <div className="font-bold text-emerald-950">Devotech Headled Reconciliation Check</div>
+                <div className="text-[11px] text-emerald-900 space-y-0.5">
+                  <div>
+                    Sales Net (Ex-WHT): <strong className="font-mono">{fmtPkr(scan.totals.salesNetExWhtTotal)}</strong> + WHT:{' '}
+                    <strong className="font-mono">{fmtPkr(scan.totals.salesWhtTotal)}</strong> ={' '}
+                    <strong className="font-mono">{fmtPkr(scan.totals.salesGrossTotal)}</strong>
+                  </div>
+                  <div>
+                    Rounding/Override Variance Auto-Adjusted:{' '}
+                    <strong className="font-mono">{fmtPkr(scan.totals.reconciliationVarianceRaw)}</strong> ({scan.totals.reconciliationAdjustmentCount} parties) →{' '}
+                    <strong className="text-emerald-800">Closing Difference Rs. 0</strong>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Preview Tabs */}
           <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -694,6 +910,38 @@ export function DevotechImportView({
             </div>
           </section>
 
+          {/* Unmapped Devotech Tables / Missing Feature Gap Report */}
+          {scan.unmappedTables && scan.unmappedTables.length > 0 && (
+            <section className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-xs font-bold text-amber-950">
+                    Devotech Gap Report — {scan.unmappedTables.length} Extra Tables Is ERP Mein Abhi Mapped Nahi Hain
+                  </h3>
+                  <p className="text-[11px] text-amber-900/80 mt-0.5">
+                    Ye tables aap ki SQL file mein maujood hain (data ke saath), lekin abhi import engine inhein skip kar raha hai. Jin features ko aap chahain bata dein, hum unhein ERP mein add kar denge.
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-1">
+                {scan.unmappedTables.slice(0, 36).map((t) => (
+                  <div
+                    key={t.table}
+                    className="bg-white border border-amber-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono font-bold text-slate-900 truncate">{t.table}</div>
+                      <div className="text-[10px] text-slate-600 truncate">{t.suggestedFeature}</div>
+                    </div>
+                    <span className="font-mono text-[11px] font-bold text-amber-800 shrink-0">
+                      {t.rowCount.toLocaleString('en-US')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           {/* Step 3: Confirm & Apply */}
           <section className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -750,27 +998,42 @@ export function DevotechImportView({
               })}
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-slate-200">
-              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={createSafetyBackup}
-                  onChange={(e) => setCreateSafetyBackup(e.target.checked)}
-                  className="rounded border-slate-300"
-                />
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Pehle automatic IndexedDB safety backup save karein (Recommended)</span>
-              </label>
+            <div className="flex flex-col gap-2.5 pt-3 border-t border-slate-200">
+              {applyMode === 'replace' && (
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-900 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={fullTakeover}
+                    onChange={(e) => setFullTakeover(e.target.checked)}
+                    className="rounded border-slate-400"
+                  />
+                  <span>
+                    Full Devotech Portal Mode — purana saara demo/ERP data clear kar ke sirf SQL dump ka data rakhein
+                  </span>
+                </label>
+              )}
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createSafetyBackup}
+                    onChange={(e) => setCreateSafetyBackup(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  <span>Pehle automatic IndexedDB safety backup save karein (Recommended)</span>
+                </label>
 
-              <button
-                type="button"
-                disabled={applying || selectedModuleCount === 0}
-                onClick={() => void handleConfirmImport()}
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60"
-              >
-                {applying ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                <span>{applying ? 'Importing...' : `Confirm & Import (${selectedModuleCount} Modules)`}</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={applying || selectedModuleCount === 0}
+                  onClick={() => void handleConfirmImport()}
+                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {applying ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                  <span>{applying ? 'Importing...' : `Confirm & Import (${selectedModuleCount} Modules)`}</span>
+                </button>
+              </div>
             </div>
 
             {applyDone && (
@@ -781,7 +1044,13 @@ export function DevotechImportView({
                     <div className="text-sm font-bold">Import Successful!</div>
                     <div className="text-xs mt-0.5">{applyDone.importedSummary}</div>
                     <div className="text-[11px] text-emerald-800 mt-1">
-                      Data live ERP state, IndexedDB Offline Vault aur Server Disk Backup mein save ho gaya hai
+                      Data live ERP mein load aur{' '}
+                      {applyDone.offlineSaved !== false ? 'IndexedDB Persistent Snapshot' : 'browser session'} mein save ho gaya hai
+                      {applyDone.serverSynced === true
+                        ? ' + Server Workspace par compressed sync ho chuka hai (reload ya staff login par bhi mehfooz rahega)'
+                        : applyDone.serverSynced === false
+                        ? ` — warning: Server sync fail hua (${applyDone.serverSyncError || 'unknown error'}), is liye Download JSON Snapshot save rakhein`
+                        : ''}
                       {applyDone.backupSaved ? ' (pre-import safety snapshot bhi save hua).' : '.'}
                     </div>
                   </div>
@@ -789,6 +1058,7 @@ export function DevotechImportView({
                 <div className="flex flex-wrap gap-2">
                   {(
                     [
+                      ['devotech_reports', 'Devotech Reports Portal'],
                       ['banks', 'Banks & Ledgers'],
                       ['cashbook', 'Cash Book'],
                       ['party_ledger', 'Party Ledger'],

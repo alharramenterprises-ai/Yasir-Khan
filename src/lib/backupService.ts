@@ -30,6 +30,7 @@ import {
   Vendor,
   WarehouseStockReceipt,
 } from '../types/erp';
+import type { DevotechImportMeta } from './devotechPersistence';
 
 export interface ErpBackupDataset {
   settings: OrgSettings;
@@ -60,6 +61,7 @@ export interface ErpBackupDataset {
   warehouseReceipts?: WarehouseStockReceipt[];
   pharmaReturns?: PharmaReturn[];
   banks?: BankAccount[];
+  devotechMeta?: DevotechImportMeta;
 }
 
 export type BackupTrigger = 'auto_30m' | 'auto_15m' | 'manual' | 'pre_update';

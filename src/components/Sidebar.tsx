@@ -206,6 +206,7 @@ export function Sidebar({
       label: 'Reports & Analytics',
       icon: BarChart3,
       items: [
+        { id: 'devotech_reports', label: 'Devotech Reports Portal', icon: BarChart3 },
         { id: 'distribution', label: 'Distribution & Reports', icon: BarChart3 },
         { id: 'ssr', label: 'SSR Report (Sales & Stock)', icon: ClipboardList },
         { id: 'sales_drops', label: 'Sales Drop & Up Focus', icon: TrendingDown },

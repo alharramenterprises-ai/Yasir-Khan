@@ -125,7 +125,17 @@ import { DiscountClaimReportView } from './components/modules/DiscountClaimRepor
 import { SasDataExportView } from './components/modules/SasDataExportView';
 import { RepoSyncView } from './components/modules/RepoSyncView';
 import { DevotechApplyOptions, DevotechImportView } from './components/modules/DevotechImportView';
+import { DevotechReportsView } from './components/modules/DevotechReportsView';
 import { DevotechScanResult, mergeById } from './lib/devotechImportEngine';
+import {
+  filterPostImportItems,
+  mergeDatasetWithDevotechSnapshot,
+  type DevotechImportMeta,
+} from './lib/devotechPersistence';
+import {
+  resolveInitialPortalReadOnly,
+  setPortalReadOnlyMode,
+} from './lib/devotechPortalMode';
 import {
   fetchExtensionsFromServer,
   loadExtensionsLocal,
@@ -221,9 +231,13 @@ import {
 import { fetchWarehouseReceipts } from './lib/warehouseReceiptService';
 import { WarehouseReceiptsView } from './components/modules/WarehouseReceiptsView';
 import {
+  fetchDevotechServerStatus,
+  fetchPortalReadOnlyMode,
   fetchWorkspaceFromServer,
   saveBackupToServer,
+  syncDevotechWorkspaceGzip,
   syncErpWorkspaceToServer,
+  updatePortalReadOnlyMode,
 } from './lib/serverAuthClient';
 import { startLiveSyncSubscription } from './lib/liveSyncClient';
 import { reconcileStaffVaultWithServer } from './lib/staffVaultService';
@@ -244,7 +258,9 @@ import {
   applyOutboxOverlayToDataset,
   getOfflineQueue,
   isLikelyOfflineError,
+  loadDevotechSnapshot,
   loadOfflineDatasetCache,
+  saveDevotechSnapshot,
   saveOfflineDatasetCache,
 } from './lib/offlineQueue';
 import {
@@ -337,6 +353,7 @@ const MODULE_TITLES: Record<ModuleId, string> = {
   sas_export: 'SAS Data Export (3-File ZIP · STOCK / inv / cust)',
   repo_sync: 'Two-Way GitHub Sync (Paracha ↔ Local)',
   devotech_import: 'Devotech SQL Importer (2-Point Engine)',
+  devotech_reports: 'Devotech Reports Portal (Daily, Monthly, Ledger, Block Inv, Expiry, Closing, Drop)',
 };
 
 function ErpWorkspace() {
@@ -424,6 +441,43 @@ function ErpWorkspace() {
   }, [authReady, effectiveRole, authMode]);
   const [invoiceItemsById, setInvoiceItemsById] = useState<Record<string, InvoiceItem[]>>({});
   const alertedCcvNotifIdsRef = useRef<Set<string>>(new Set());
+  const devotechMetaRef = useRef<DevotechImportMeta | undefined>(undefined);
+  const [portalReadOnly, setPortalReadOnly] = useState<boolean>(() => {
+    const initial = resolveInitialPortalReadOnly(null, false);
+    setPortalReadOnlyMode(initial);
+    return initial;
+  });
+  const [togglingPortalMode, setTogglingPortalMode] = useState(false);
+
+  const applyPortalReadOnly = useCallback((enabled: boolean) => {
+    setPortalReadOnlyMode(enabled);
+    setPortalReadOnly(enabled);
+  }, []);
+
+  const handleTogglePortalReadOnly = useCallback(
+    async (nextReadOnly: boolean) => {
+      if (effectiveRole !== 'admin') return;
+      setTogglingPortalMode(true);
+      try {
+        const res = await updatePortalReadOnlyMode(nextReadOnly);
+        applyPortalReadOnly(Boolean(res.readOnly));
+        setActionBanner({
+          tone: 'success',
+          message: res.readOnly
+            ? 'Devotech Portal Mode ON ho gaya — new entries band hain, sirf reports aur SQL import active hain.'
+            : 'Devotech Portal Read-Only OFF ho gaya — ab new entries dobara allow hain.',
+        });
+      } catch (err) {
+        setActionBanner({
+          tone: 'error',
+          message: err instanceof Error ? err.message : 'Portal mode update nahi ho saka.',
+        });
+      } finally {
+        setTogglingPortalMode(false);
+      }
+    },
+    [effectiveRole, applyPortalReadOnly]
+  );
   const todayIsoKey = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const [expiryAlertDays, setExpiryAlertDays] = useState<number>(() => getExpiryAlertDays());
   const [expiryBannerSnoozed, setExpiryBannerSnoozed] = useState<boolean>(() =>
@@ -574,6 +628,9 @@ function ErpWorkspace() {
       if (!restrictedMR && Array.isArray(ds.banks)) {
         setBanks(ds.banks);
       }
+      if (ds.devotechMeta?.importedAt) {
+        devotechMetaRef.current = ds.devotechMeta;
+      }
     },
     [effectiveRole]
   );
@@ -660,6 +717,8 @@ function ErpWorkspace() {
           salesmen: ws.salesmen || [],
           warehouseReceipts: ws.warehouseReceipts || [],
           pharmaReturns: ws.pharmaReturns || [],
+          banks: ws.banks || [],
+          devotechMeta: ws.devotechMeta || undefined,
         };
         const remainingQueue = await getOfflineQueue();
         const patched =
@@ -674,6 +733,9 @@ function ErpWorkspace() {
         applyDatasetState(patched);
         recordSyncTimestamp(res.lastSyncedAt || new Date().toISOString());
         void saveOfflineDatasetCache(profile.uid, patched);
+        void fetchPortalReadOnlyMode().then((flag) => {
+          if (typeof flag === 'boolean') applyPortalReadOnly(flag);
+        });
         if (!res.lastSyncedAt) {
           setActionBanner({
             tone: 'error',
@@ -874,9 +936,7 @@ function ErpWorkspace() {
         return;
       }
 
-      setPharmaReturns(pharmaReturnList);
       if (!isRestrictedMR) {
-        setBanks(bankList);
         setClaims(claimList);
         setClaimSettlements(claimSettlementList);
         setSalesOffers(salesOfferList);
@@ -914,17 +974,59 @@ function ErpWorkspace() {
         salesmen: salesmenList,
         warehouseReceipts: warehouseReceiptList,
         pharmaReturns: pharmaReturnList,
+        banks: isRestrictedMR ? [] : bankList,
       };
+      // Preserve persisted Devotech SQL import snapshot across reloads/remote syncs while overlaying newer live Firestore records
+      let datasetWithDevotech = fullDataset;
+      let activeMeta: DevotechImportMeta | undefined;
+      try {
+        let devoSnap = await loadDevotechSnapshot();
+        const localImportedMs = devoSnap?.dataset?.devotechMeta?.importedAt
+          ? Date.parse(devoSnap.dataset.devotechMeta.importedAt) || 0
+          : 0;
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          const srvStatus = await fetchDevotechServerStatus();
+          if (typeof srvStatus?.portalReadOnly === 'boolean') {
+            applyPortalReadOnly(srvStatus.portalReadOnly);
+          }
+          const serverImportedMs = srvStatus?.importedAt ? Date.parse(srvStatus.importedAt) || 0 : 0;
+          if (srvStatus?.hasSnapshot && serverImportedMs > localImportedMs) {
+            const remoteWs = await fetchWorkspaceFromServer<ErpBackupDataset>().catch(() => null);
+            if (remoteWs?.dataset?.devotechMeta?.importedAt) {
+              devoSnap = { cachedAt: remoteWs.lastSyncedAt || new Date().toISOString(), dataset: remoteWs.dataset };
+              void saveDevotechSnapshot(remoteWs.dataset);
+            }
+          }
+        }
+        if (devoSnap?.dataset?.devotechMeta?.importedAt) {
+          datasetWithDevotech = mergeDatasetWithDevotechSnapshot(fullDataset, devoSnap.dataset);
+          activeMeta = datasetWithDevotech.devotechMeta;
+          devotechMetaRef.current = activeMeta;
+        }
+      } catch {
+        // Non-fatal: continue with live Firestore dataset if local snapshot cannot be read
+      }
+      if (!isRestrictedMR && activeMeta?.replaceAll) {
+        const ts = activeMeta.importedAt;
+        setClaims(filterPostImportItems(claimList, ts));
+        setClaimSettlements(filterPostImportItems(claimSettlementList, ts));
+        setSalesOffers(filterPostImportItems(salesOfferList, ts));
+        setPdcCheques(filterPostImportItems(pdcChequeList, ts));
+        setComplianceLogs(filterPostImportItems(complianceLogList, ts));
+        setBatchRecalls(filterPostImportItems(batchRecallList, ts));
+        setDamagedStock(filterPostImportItems(damagedStockList, ts));
+        setAvailabilities(filterPostImportItems(availabilityList, ts));
+      }
       const remainingQueue = await getOfflineQueue();
       const syncedDataset =
         remainingQueue.length > 0
           ? applyOutboxOverlayToDataset(
-              fullDataset,
+              datasetWithDevotech,
               remainingQueue,
               profile.uid,
               profile.displayName || 'Staff Member'
             )
-          : fullDataset;
+          : datasetWithDevotech;
       applyDatasetState(syncedDataset);
       recordSyncTimestamp(new Date().toISOString());
 
@@ -1013,6 +1115,13 @@ function ErpWorkspace() {
 
     const unsubscribe = startLiveSyncSubscription({
       onRemoteChange: (evt) => {
+        // Sync portal read-only toggle instantaneously across tabs/devices
+        if (evt.module === 'workspace' && evt.action === 'portal.mode') {
+          void fetchPortalReadOnlyMode().then((flag) => {
+            if (typeof flag === 'boolean') applyPortalReadOnly(flag);
+          });
+          return;
+        }
         // Google sessions read directly from Firestore; ignore mirror-upload workspace.sync pings
         if (authMode === 'google' && evt.module === 'workspace' && evt.action === 'workspace.sync') {
           return;
@@ -1437,6 +1546,39 @@ function ErpWorkspace() {
         await handleUpdateExtensions(nextExt);
       }
 
+      const fullTakeover = Boolean(options.fullTakeover && mode === 'replace');
+
+      if (fullTakeover) {
+        setCustomerTargets([]);
+        setInvestments([]);
+        setSalesRepTargets([]);
+        setBookerOrders([]);
+        setAttendanceLogs([]);
+        setRepLocations([]);
+        setSalarySlips([]);
+        setCcvs([]);
+        setCcvInvoiceLocks([]);
+        setCcvNotifications([]);
+        setWarehouseReceipts([]);
+        setClaims([]);
+        setClaimSettlements([]);
+        setSalesOffers([]);
+        setPdcCheques([]);
+        setComplianceLogs([]);
+        setBatchRecalls([]);
+        setDamagedStock([]);
+        setAvailabilities([]);
+      }
+
+      const devotechMeta: DevotechImportMeta = {
+        importedAt: new Date().toISOString(),
+        sourceFiles: scan.sourceFiles,
+        applyMode: mode,
+        replaceAll: fullTakeover,
+        replacedModules: { ...options.modules },
+      };
+      devotechMetaRef.current = devotechMeta;
+
       const mergedDataset: ErpBackupDataset = {
         settings,
         customers: nextCustomers,
@@ -1448,32 +1590,43 @@ function ErpWorkspace() {
         distributionSales: nextDistSales,
         stockBatches: nextBatches,
         itemRates: nextItemRates,
-        customerTargets,
-        investments,
+        customerTargets: fullTakeover ? [] : customerTargets,
+        investments: fullTakeover ? [] : investments,
         cashBookEntries: nextCash,
         salesReps: nextSalesReps,
-        salesRepTargets,
-        bookerOrders,
-        attendanceLogs,
-        repLocations,
+        salesRepTargets: fullTakeover ? [] : salesRepTargets,
+        bookerOrders: fullTakeover ? [] : bookerOrders,
+        attendanceLogs: fullTakeover ? [] : attendanceLogs,
+        repLocations: fullTakeover ? [] : repLocations,
         recoveryVouchers: nextRecoveries,
         partyLedgerNotes: nextNotes,
-        salarySlips,
-        ccvs,
-        ccvInvoiceLocks,
-        ccvNotifications,
+        salarySlips: fullTakeover ? [] : salarySlips,
+        ccvs: fullTakeover ? [] : ccvs,
+        ccvInvoiceLocks: fullTakeover ? [] : ccvInvoiceLocks,
+        ccvNotifications: fullTakeover ? [] : ccvNotifications,
         salesmen: nextSalesmen,
-        warehouseReceipts,
+        warehouseReceipts: fullTakeover ? [] : warehouseReceipts,
         pharmaReturns: nextReturns,
         banks: nextBanks,
+        devotechMeta,
       };
 
       const bundle = buildBackupBundle(mergedDataset, `${actor.displayName} (Devotech Import)`, 'manual');
-      await Promise.allSettled([
+      const [cacheRes, devoSnapRes, serverSyncRes] = await Promise.allSettled([
         profile ? saveOfflineDatasetCache(profile.uid, mergedDataset) : Promise.resolve(),
+        saveDevotechSnapshot(mergedDataset),
+        syncDevotechWorkspaceGzip(mergedDataset, true),
         saveBackupSnapshotToVault(bundle),
-        saveBackupToServer(bundle),
       ]);
+      const offlineSaved =
+        cacheRes.status === 'fulfilled' && devoSnapRes.status === 'fulfilled' && Boolean(devoSnapRes.value);
+      const serverSyncVal =
+        serverSyncRes.status === 'fulfilled' ? serverSyncRes.value : { ok: false, error: 'Sync failed' };
+      const serverSynced = Boolean(serverSyncVal.ok);
+      if (serverSynced) {
+        lastServerMirrorAtRef.current = Date.now();
+        recordSyncTimestamp(devotechMeta.importedAt);
+      }
 
       const parts: string[] = [];
       if (options.modules.banks) parts.push(`${p.banks.length} banks`);
@@ -1488,7 +1641,10 @@ function ErpWorkspace() {
 
       return {
         backupSaved,
-        importedSummary: `Imported (${mode}): ${parts.join(', ')}.`,
+        offlineSaved,
+        serverSynced,
+        serverSyncError: serverSyncVal.error,
+        importedSummary: `Imported (${fullTakeover ? 'Full Portal Replace' : mode}): ${parts.join(', ')}.`,
       };
     },
     [
@@ -1668,9 +1824,11 @@ function ErpWorkspace() {
       ccvs,
       ccvInvoiceLocks,
       ccvNotifications,
+      salesmen,
       warehouseReceipts,
       pharmaReturns,
       banks,
+      devotechMeta: devotechMetaRef.current,
     };
   }, [
     settings,
@@ -1697,6 +1855,7 @@ function ErpWorkspace() {
     ccvs,
     ccvInvoiceLocks,
     ccvNotifications,
+    salesmen,
     warehouseReceipts,
     pharmaReturns,
     banks,
@@ -2407,6 +2566,48 @@ function ErpWorkspace() {
               maps developer site
             </a>{' '}
             to learn how to switch to a Google Cloud API key.
+          </div>
+        )}
+
+        {portalReadOnly && (
+          <div className="bg-amber-50 border-b border-amber-300 px-4 sm:px-6 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span className="font-bold text-amber-900">Devotech Portal (Read-Only)</span>
+              <span className="text-amber-800">
+                — New entries (Invoice, Cash Book, Recovery, Purchase, Stock, Returns, CCV) filhal band hain. Sirf Reports, Exports &amp; SQL Import active hain.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {canAccessModule(effectiveRole, 'devotech_reports', customModules) && (
+                <button
+                  type="button"
+                  onClick={() => setActiveModule('devotech_reports')}
+                  className="px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-md"
+                >
+                  Open Reports
+                </button>
+              )}
+              {effectiveRole === 'admin' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setActiveModule('devotech_import')}
+                    className="px-2.5 py-1 text-[11px] font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-md"
+                  >
+                    Upload SQL
+                  </button>
+                  <button
+                    type="button"
+                    disabled={togglingPortalMode}
+                    onClick={() => void handleTogglePortalReadOnly(false)}
+                    className="px-2.5 py-1 text-[11px] font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-md disabled:opacity-50"
+                  >
+                    {togglingPortalMode ? 'Updating...' : 'Entries On Karein'}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         )}
 
@@ -3506,10 +3707,33 @@ function ErpWorkspace() {
             <RepoSyncView role={effectiveRole} />
           )}
 
+          {activeModule === 'devotech_reports' && canAccessModule(effectiveRole, 'devotech_reports', customModules) && (
+            <DevotechReportsView
+              companyName={settings.companyName}
+              lastSyncedAt={lastSyncedAt}
+              onNavigateModule={(mod) => setActiveModule(mod)}
+              data={{
+                customers,
+                invoices,
+                distributionSales,
+                stockBatches,
+                cashBookEntries,
+                recoveryVouchers,
+                partyLedgerNotes,
+                pharmaReturns,
+                purchaseOrders,
+                investments,
+              }}
+            />
+          )}
+
           {activeModule === 'devotech_import' && canAccessModule(effectiveRole, 'devotech_import', customModules) && (
             <DevotechImportView
               role={effectiveRole}
               actorName={actor.displayName}
+              portalReadOnly={portalReadOnly}
+              togglingPortalMode={togglingPortalMode}
+              onTogglePortalReadOnly={handleTogglePortalReadOnly}
               onApplyImport={handleApplyDevotechImport}
               onNavigateModule={(mod) => setActiveModule(mod)}
               onExportCurrentJson={() => {

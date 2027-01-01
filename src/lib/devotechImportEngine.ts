@@ -30,6 +30,30 @@ export interface DevotechDateFilter {
   toDate: string; // YYYY-MM-DD or ''
 }
 
+export interface DevotechCleanupFilter {
+  /** Skip master records where Devotech active = false (pdtls, smdtls, mrdtls, compdtls, items, bankdtls). */
+  ignoreInactive: boolean;
+  /** Skip master records with NO transaction on or after this ISO date (e.g. '2026-07-01' ignores <= June 30). '' disables. */
+  ignoreDormantBeforeDate: string;
+  /** Skip stock batches where remaining qty (rmn) === 0. */
+  ignoreZeroStockBatches: boolean;
+}
+
+export interface DevotechSkippedStats {
+  partiesTotal: number;
+  partiesInactive: number;
+  partiesDormant: number;
+  partiesSkipped: number;
+  partiesInactiveWithRecentTxn: number;
+  skippedPartyBalance: number;
+  salesmenSkipped: number;
+  medRepsSkipped: number;
+  vendorsSkipped: number;
+  itemsSkipped: number;
+  zeroStockBatchesSkipped: number;
+  banksSkipped: number;
+}
+
 export type DevotechModuleKey =
   | 'banks'
   | 'customers'
@@ -90,12 +114,21 @@ export interface DevotechWarning {
   count: number;
 }
 
+export interface DevotechUnmappedTable {
+  table: string;
+  rowCount: number;
+  suggestedFeature: string;
+}
+
 export interface DevotechScanResult {
   sourceFiles: string[];
   totalLines: number;
   totalRows: number;
   tableCounts: Record<string, number>;
+  unmappedTables: DevotechUnmappedTable[];
   dateFilterApplied: DevotechDateFilter;
+  cleanupFilterApplied: DevotechCleanupFilter;
+  skippedStats: DevotechSkippedStats;
   detectedDateRange: { min: string; max: string };
   salesDateRange: { min: string; max: string };
   warnings: DevotechWarning[];
@@ -113,6 +146,8 @@ export interface DevotechScanResult {
     salesInvoiceCount: number;
     salesLineCount: number;
     salesGrossTotal: number;
+    salesNetExWhtTotal: number;
+    salesWhtTotal: number;
     salesReturnCount: number;
     creditNoteCount: number;
     salesmanCount: number;
@@ -126,6 +161,9 @@ export interface DevotechScanResult {
     productCount: number;
     batchCount: number;
     jvCount: number;
+    bankWithdrawalCount: number;
+    reconciliationAdjustmentCount: number;
+    reconciliationVarianceRaw: number;
   };
   // Preview summaries
   bankSummaries: DevotechBankSummary[];
@@ -164,6 +202,7 @@ export interface DevotechScanResult {
 
 export interface DevotechCmdRecipes {
   gzipFullCmd: string;
+  compressExistingSqlCmd: string;
   plainFullCmd: string;
   splitMastersCmd: string;
   splitSalesCmd: string;
@@ -209,11 +248,15 @@ const EXPENSE_NAME_PATTERN = /\b(EXPENSE|EXPENSES|RENT|ELECTRIC|BILL|FUEL|PETROL
 const REVENUE_NAME_PATTERN = /\b(REVENUE|SALES|INCOME|PROFIT|PROFIT AND LOSS)\b/i;
 const EQUITY_NAME_PATTERN = /\b(CAPITAL|DRAWING|OWNER|PARTNER|ACCUMULATED)\b/i;
 
-export function buildDevotechCmdRecipes(backupFilePath = 'E:\\Devomanager\\backup\\YOUR_REAL_BACKUP.backup'): DevotechCmdRecipes {
+export function buildDevotechCmdRecipes(backupFilePath = 'E:\\Devomanager\\backup\\haramkht2026_20261230215448.backup'): DevotechCmdRecipes {
   const exe = '"E:\\Devomanager\\tools\\pg_restore.exe"';
+  const sqlOut = 'E:\\Devomanager\\backup\\haramkht2026_full.sql';
+  const gzOut = 'E:\\Devomanager\\backup\\haramkht2026_full.sql.gz';
+  const compressCmd = `powershell -NoProfile -Command "$in=[IO.File]::OpenRead('${sqlOut}');$out=[IO.File]::Create('${gzOut}');$gz=New-Object IO.Compression.GZipStream($out,[IO.Compression.CompressionLevel]::Optimal);$in.CopyTo($gz);$gz.Close();$out.Close();$in.Close()"`;
   return {
-    gzipFullCmd: `${exe} -f - "${backupFilePath}" | powershell -Command "$in=[Console]::OpenStandardInput();$out=[IO.File]::Create('E:\\Devomanager\\backup\\real_full.sql.gz');$gz=New-Object IO.Compression.GZipStream($out,[IO.Compression.CompressionLevel]::Optimal);$in.CopyTo($gz);$gz.Close();$out.Close()"`,
-    plainFullCmd: `${exe} -f "E:\\Devomanager\\backup\\real_full.sql" "${backupFilePath}"`,
+    gzipFullCmd: `${exe} -f "${sqlOut}" "${backupFilePath}" && ${compressCmd}`,
+    compressExistingSqlCmd: compressCmd,
+    plainFullCmd: `${exe} -f "${sqlOut}" "${backupFilePath}"`,
     splitMastersCmd: `${exe} -t heads -t bankdtls -t pdtls -t areas -t cities -t regions -t smdtls -t mrdtls -t mngrdtls -t compdtls -t grps -t items -t batches -f "E:\\Devomanager\\backup\\01_masters.sql" "${backupFilePath}"`,
     splitSalesCmd: `${exe} -t sales -t sitems -t srtrn -t sritems -t crnotes -t crnitems -f "E:\\Devomanager\\backup\\02_sales.sql" "${backupFilePath}"`,
     splitCashBankLedgerCmd: `${exe} -t crcpts_misc -t cpymnts_misc -t salepymnts -t cash_deps -t crvs -t jvs -t jvtrans -t headled -f "E:\\Devomanager\\backup\\03_cash_bank_ledger.sql" "${backupFilePath}"`,
@@ -621,7 +664,6 @@ export class DevotechDumpCollector {
   private readonly items = new Map<string, RawItem>();
   private readonly batches = new Map<string, RawBatch>();
   private readonly sales = new Map<string, RawSale>();
-  private readonly saleItems: RawSaleItem[] = [];
   private readonly saleItemsBySale = new Map<string, RawSaleItem[]>();
   private readonly returns: RawReturn[] = [];
   private readonly returnItemsBySr = new Map<string, RawReturnItem[]>();
@@ -649,7 +691,8 @@ export class DevotechDumpCollector {
 
   processLine(rawLine: string): void {
     this.totalLines++;
-    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    let line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.charCodeAt(0) === 0xfeff) line = line.slice(1);
 
     if (this.currentTable) {
       if (line === '\\.') {
@@ -666,11 +709,13 @@ export class DevotechDumpCollector {
       return;
     }
 
-    if (line.length > 10 && line.startsWith('COPY ')) {
-      const m = line.match(/^COPY\s+(?:public\.)?([a-zA-Z0-9_]+)\s*\(([^)]+)\)\s+FROM\s+stdin;/);
+    if (line.length > 10 && /^COPY\s+/i.test(line)) {
+      const m = line.match(
+        /^COPY\s+(?:(?:"?public"?|[a-zA-Z0-9_"]+)\.)?"?([a-zA-Z0-9_]+)"?\s*\(([^)]+)\)\s+FROM\s+stdin\s*;/i
+      );
       if (m) {
-        this.currentTable = m[1];
-        const cols = m[2].split(',').map((s) => s.trim().replace(/"/g, ''));
+        this.currentTable = m[1].toLowerCase();
+        const cols = m[2].split(',').map((s) => s.trim().replace(/^"|"$/g, '').toLowerCase());
         const idx: Record<string, number> = {};
         for (let i = 0; i < cols.length; i++) idx[cols[i]] = i;
         this.colIndex = idx;
@@ -895,7 +940,6 @@ export class DevotechDumpCollector {
           sdiscamt: toNum(g('sdiscamt')),
           amt: toNum(g('amt')),
         };
-        this.saleItems.push(row);
         const list = this.saleItemsBySale.get(saleid);
         if (list) list.push(row);
         else this.saleItemsBySale.set(saleid, [row]);
@@ -1113,7 +1157,17 @@ export class DevotechDumpCollector {
     return g?.grpname ? g.grpname.toUpperCase().slice(0, 40) : 'GENERAL';
   }
 
-  buildScanResult(dateFilter: DevotechDateFilter, createdBy = 'Devotech Import'): DevotechScanResult {
+  buildScanResult(
+    dateFilter: DevotechDateFilter,
+    createdBy = 'Devotech Import',
+    cleanupFilter?: Partial<DevotechCleanupFilter>
+  ): DevotechScanResult {
+    const cleanup: DevotechCleanupFilter = {
+      ignoreInactive: Boolean(cleanupFilter?.ignoreInactive),
+      ignoreDormantBeforeDate: normalizeIsoDate(cleanupFilter?.ignoreDormantBeforeDate),
+      ignoreZeroStockBatches: Boolean(cleanupFilter?.ignoreZeroStockBatches),
+    };
+    const cutoff = cleanup.ignoreDormantBeforeDate;
     const nowIso = new Date().toISOString();
     const todayDate = nowIso.slice(0, 10);
     const maxSensibleDate = `${Number(todayDate.slice(0, 4)) + 1}-12-31`;
@@ -1134,6 +1188,83 @@ export class DevotechDumpCollector {
 
     const { from, to } = resolveDateFilterRange(dateFilter, detectedDateRange.max || todayDate);
     const inRange = (d: string) => isInDateRange(d, from, to);
+
+    // Track last valid transaction date per head & per item for dormant cutoff filtering
+    const lastHeadActivity = new Map<string, string>();
+    const bumpHead = (hid: string | undefined, d: string) => {
+      if (!hid || hid === '0' || !d || d > maxSensibleDate) return;
+      const prev = lastHeadActivity.get(hid);
+      if (!prev || d > prev) lastHeadActivity.set(hid, d);
+    };
+    const lastItemActivity = new Map<string, string>();
+    const bumpItem = (itemid: string | undefined, d: string) => {
+      if (!itemid || itemid === '0' || !d || d > maxSensibleDate) return;
+      const prev = lastItemActivity.get(itemid);
+      if (!prev || d > prev) lastItemActivity.set(itemid, d);
+    };
+
+    for (const hl of this.headled) bumpHead(hl.headid, hl.date);
+    for (const s of this.sales.values()) {
+      bumpHead(s.partyid, s.date);
+      bumpHead(s.smid, s.date);
+      bumpHead(s.acntid, s.date);
+      const lines = this.saleItemsBySale.get(s.saleid) || [];
+      for (const ln of lines) bumpItem(ln.itemid, s.date);
+    }
+    for (const sr of this.returns) {
+      const orig = this.sales.get(sr.saleid);
+      if (orig) bumpHead(orig.partyid, sr.date);
+    }
+    for (const cn of this.creditNotes) {
+      bumpHead(cn.acntid || cn.partyid, cn.date);
+      bumpHead(cn.partyid, cn.date);
+      bumpHead(cn.smid, cn.date);
+    }
+    for (const pur of this.purchases) bumpHead(pur.partyid, pur.date);
+    for (const r of this.crcptsMisc) {
+      bumpHead(r.headid, r.date);
+      bumpHead(r.smid, r.date);
+      bumpHead(r.bankid, r.date);
+    }
+    for (const py of this.cpymntsMisc) {
+      bumpHead(py.headid, py.date);
+      bumpHead(py.smid, py.date);
+      bumpHead(py.bankid, py.date);
+    }
+    for (const sp of this.salePayments) {
+      const orig = this.sales.get(sp.saleid);
+      if (orig) bumpHead(orig.partyid, sp.date);
+      bumpHead(sp.smid, sp.date);
+      bumpHead(sp.bankid, sp.date);
+    }
+    for (const dep of this.cashDeps) bumpHead(dep.bankid, dep.bankdate);
+    for (const b of this.batches.values()) bumpItem(b.itemid, b.date);
+
+    const isHeadDormant = (hid: string): boolean => {
+      if (!cutoff) return false;
+      const last = lastHeadActivity.get(hid);
+      return !last || last < cutoff;
+    };
+    const isItemDormant = (itemid: string): boolean => {
+      if (!cutoff) return false;
+      const last = lastItemActivity.get(itemid);
+      return !last || last < cutoff;
+    };
+
+    const skippedStats: DevotechSkippedStats = {
+      partiesTotal: this.parties.size,
+      partiesInactive: 0,
+      partiesDormant: 0,
+      partiesSkipped: 0,
+      partiesInactiveWithRecentTxn: 0,
+      skippedPartyBalance: 0,
+      salesmenSkipped: 0,
+      medRepsSkipped: 0,
+      vendorsSkipped: 0,
+      itemsSkipped: 0,
+      zeroStockBatchesSkipped: 0,
+      banksSkipped: 0,
+    };
 
     // Track future typo dates
     let futureTypoCount = 0;
@@ -1165,7 +1296,7 @@ export class DevotechDumpCollector {
 
     for (const hl of this.headled) {
       if (!this.heads.has(hl.headid)) missingHeadLedRows++;
-      if (from && hl.date && hl.date < from) {
+      if (from && (!hl.date || hl.date < from)) {
         prePeriodDelta.set(hl.headid, (prePeriodDelta.get(hl.headid) || 0) + hl.amt);
         continue;
       }
@@ -1192,6 +1323,13 @@ export class DevotechDumpCollector {
       const closingBalance = round2(openingBalance + totalIn - totalOut);
       const txnCount = periodCount.get(bid) || 0;
       bankHeadNameMap.set(bid, h.headname);
+      if (
+        (cleanup.ignoreInactive && bd?.active === false) ||
+        (cutoff && isHeadDormant(bid) && Math.abs(closingBalance) < 0.01 && txnCount === 0)
+      ) {
+        skippedStats.banksSkipped++;
+        continue;
+      }
       banks.push({
         id: `devo_bank_${bid}`,
         orgId: ORG_ID,
@@ -1226,6 +1364,11 @@ export class DevotechDumpCollector {
     const partyClosingMap = new Map<string, { code: string; name: string; area: string; opening: number; closing: number; txnCount: number }>();
     const partyLedgerNotes: PartyLedgerNote[] = [];
 
+    const keptPartyIds = new Set<string>();
+    const partyOpeningMap = new Map<string, number>();
+    const partyClosingTargetMap = new Map<string, number>();
+    const partyCodeMap = new Map<string, string>();
+
     for (const [hid, p] of this.parties) {
       const h = this.heads.get(hid);
       const name = h?.headname || `Party ${hid}`;
@@ -1236,6 +1379,24 @@ export class DevotechDumpCollector {
       const cr = round2(periodCredit.get(hid) || 0);
       const closing = round2(opening + dr - cr);
       const txnCount = periodCount.get(hid) || 0;
+
+      const dormant = isHeadDormant(hid);
+      if (!p.active) {
+        skippedStats.partiesInactive++;
+        if (cutoff && !dormant) skippedStats.partiesInactiveWithRecentTxn++;
+      }
+      if (dormant) skippedStats.partiesDormant++;
+
+      if ((cleanup.ignoreInactive && !p.active) || (cutoff && dormant)) {
+        skippedStats.partiesSkipped++;
+        skippedStats.skippedPartyBalance = round2(skippedStats.skippedPartyBalance + closing);
+        continue;
+      }
+
+      keptPartyIds.add(hid);
+      partyOpeningMap.set(hid, opening);
+      partyClosingTargetMap.set(hid, closing);
+      partyCodeMap.set(hid, code);
       customers.push({
         id: `devo_cust_${hid}`,
         orgId: ORG_ID,
@@ -1288,6 +1449,10 @@ export class DevotechDumpCollector {
     // 5. Map Companies / Vendors
     const vendors: Vendor[] = [];
     for (const [hid, c] of this.comps) {
+      if ((cleanup.ignoreInactive && !c.active) || (cutoff && isHeadDormant(hid))) {
+        skippedStats.vendorsSkipped++;
+        continue;
+      }
       const h = this.heads.get(hid);
       const name = h?.headname || `Company ${hid}`;
       const opening = getOpeningAsOfFrom(hid);
@@ -1318,7 +1483,13 @@ export class DevotechDumpCollector {
     for (const b of this.batches.values()) {
       stockByItem.set(b.itemid, (stockByItem.get(b.itemid) || 0) + b.rmn);
     }
+    const keptItemIds = new Set<string>();
     for (const [itemid, it] of this.items) {
+      if ((cleanup.ignoreInactive && !it.active) || (cutoff && isItemDormant(itemid))) {
+        skippedStats.itemsSkipped++;
+        continue;
+      }
+      keptItemIds.add(itemid);
       const company = this.getCompanyForGroup(it.grpid, it.compname);
       const groupName = this.grps.get(it.grpid)?.grpname || company;
       const sku = makeCode('ITM', itemid, it.code);
@@ -1360,7 +1531,11 @@ export class DevotechDumpCollector {
     const stockBatches: StockBatch[] = [];
     for (const [batchid, b] of this.batches) {
       const it = this.items.get(b.itemid);
-      if (!it) continue;
+      if (!it || !keptItemIds.has(b.itemid)) continue;
+      if (cleanup.ignoreZeroStockBatches && b.rmn === 0) {
+        skippedStats.zeroStockBatchesSkipped++;
+        continue;
+      }
       const company = this.getCompanyForGroup(it.grpid, it.compname);
       stockBatches.push({
         id: `devo_batch_${batchid}`,
@@ -1410,11 +1585,19 @@ export class DevotechDumpCollector {
     const salesmanSummaries: DevotechCreditSummary[] = [];
     const medRepSummaries: DevotechCreditSummary[] = [];
 
+    const smCodeByHeadId = new Map<string, string>();
+    const mrCodeByHeadId = new Map<string, string>();
+
     let smSeq = 1;
     for (const [hid, sm] of this.salesmen) {
+      if ((cleanup.ignoreInactive && !sm.active) || (cutoff && isHeadDormant(hid))) {
+        skippedStats.salesmenSkipped++;
+        continue;
+      }
       const h = this.heads.get(hid);
       const name = h?.headname || `Salesman ${hid}`;
       const code = `SM-${String(smSeq).padStart(4, '0')}`;
+      smCodeByHeadId.set(hid, code);
       smSeq++;
       const opening = getOpeningAsOfFrom(hid);
       const dr = round2(periodDebit.get(hid) || 0);
@@ -1501,9 +1684,14 @@ export class DevotechDumpCollector {
 
     let mrSeq = 1;
     for (const [hid, mr] of this.medreps) {
+      if ((cleanup.ignoreInactive && !mr.active) || (cutoff && isHeadDormant(hid))) {
+        skippedStats.medRepsSkipped++;
+        continue;
+      }
       const h = this.heads.get(hid);
       const name = h?.headname || `Med.Rep ${hid}`;
       const code = mr.shortname || `MR-${String(mrSeq).padStart(3, '0')}`;
+      mrCodeByHeadId.set(hid, code);
       mrSeq++;
       const grp = this.grps.get(mr.grpid);
       const company = this.getCompanyForGroup(mr.grpid);
@@ -1575,6 +1763,13 @@ export class DevotechDumpCollector {
     const invoices: Invoice[] = [];
     const distributionSales: DistributionSale[] = [];
     let salesGrossTotal = 0;
+    let salesNetExWhtTotal = 0;
+    let salesWhtTotal = 0;
+    const partyComputedDelta = new Map<string, number>();
+    const addPartyDelta = (hid: string, delta: number) => {
+      if (!keptPartyIds.has(hid)) return;
+      partyComputedDelta.set(hid, (partyComputedDelta.get(hid) || 0) + delta);
+    };
 
     for (const [saleid, s] of this.sales) {
       if (!inRange(s.date)) continue;
@@ -1634,7 +1829,12 @@ export class DevotechDumpCollector {
       }
 
       const netAmt = round2(s.netamt);
-      salesGrossTotal += netAmt;
+      const whtAmt = round2(s.whtAmt);
+      // In Devotech's headled, party sales debit equals netamt + wht_amt (u/s 236H/G).
+      const invoiceTotalWithWht = round2(netAmt + whtAmt);
+      salesNetExWhtTotal += netAmt;
+      salesWhtTotal += whtAmt;
+      salesGrossTotal += invoiceTotalWithWht;
       const issueDate = s.date || detectedDateRange.max || todayDate;
       const dueDateObj = new Date(`${issueDate}T00:00:00Z`);
       if (!Number.isNaN(dueDateObj.getTime())) {
@@ -1659,15 +1859,15 @@ export class DevotechDumpCollector {
         status: s.cash ? 'paid' : 'issued',
         issueDate,
         dueDate,
-        subtotal: round2(s.netamt + s.discamt + s.discamt2 - s.whtAmt),
+        subtotal: s.stockamt > 0 ? round2(s.stockamt) : round2(s.netamt + s.discamt + s.discamt2),
         taxRate: 0,
         taxAmount: 0,
         whtRate: round2(s.whtRate),
-        whtAmount: round2(s.whtAmt),
+        whtAmount: whtAmt,
         discountTotal: round2(s.discamt + s.discamt2),
         totalUnits: round2(totalUnits),
         totalBonus: round2(totalBonus),
-        totalAmount: netAmt,
+        totalAmount: invoiceTotalWithWht,
         itemCount: lines.length,
         notes: [s.acnton ? `AccountOn: ${s.acnton}` : '', s.note].filter(Boolean).join(' · ') || undefined,
         accountOn: isFake ? 'fake' : 'normal',
@@ -1678,19 +1878,25 @@ export class DevotechDumpCollector {
         updatedAt: nowIso,
       });
 
-      // Add credit note style ledger note for salesman / med.rep charged sales so their credit ledger shows it!
+      if (acntLower === 'party' && !isFake && !isSpecialCredit) {
+        addPartyDelta(s.partyid, invoiceTotalWithWht);
+      }
+
+      // Add credit note style ledger note for salesman / med.rep charged sales using consistent SM/MR codes!
       if (isSpecialCredit && s.acntid) {
+        const creditCustCode =
+          smCodeByHeadId.get(s.acntid) || mrCodeByHeadId.get(s.acntid) || s.acntid;
         partyLedgerNotes.push({
           id: `devo_inv_cr_${saleid}`,
           orgId: ORG_ID,
           voucherNo: `INV-${s.invno}`,
           noteDate: issueDate,
           noteType: 'debit_note',
-          custCode: s.acntid,
+          custCode: creditCustCode,
           custName: `${settlementName} (${s.acnton})`,
           accountOn: 'normal',
           salesmanName: smName || settlementName,
-          amount: netAmt,
+          amount: invoiceTotalWithWht,
           direction: 'debit',
           linkedInvoiceNo: s.invno,
           remarks: `Devotech ${s.acnton} credit sale to ${partyName}`,
@@ -1712,6 +1918,8 @@ export class DevotechDumpCollector {
       const partyName = partyId ? this.getHeadName(partyId) : `Sale #${sr.saleid}`;
       const srLines = this.returnItemsBySr.get(sr.srid) || [];
       const totalQty = srLines.reduce((acc, x) => acc + x.qty, 0);
+      const isPartyReturn = !origSale || origSale.acnton.trim().toLowerCase() === 'party';
+      const srAmt = round2(sr.netamt);
       pharmaReturns.push({
         id: `devo_sr_${sr.srid}`,
         orgId: ORG_ID,
@@ -1724,18 +1932,22 @@ export class DevotechDumpCollector {
         prodCode: 'MULTI',
         prodName: `Devotech Sales Return (${sr.returnType || 'return'})`,
         qty: round2(totalQty || 1),
-        rate: totalQty > 0 ? round2(sr.netamt / totalQty) : round2(sr.netamt),
-        totalAmount: round2(sr.netamt),
+        rate: totalQty > 0 ? round2(srAmt / totalQty) : srAmt,
+        totalAmount: srAmt,
         condition: 'resaleable',
         status: 'settled',
         refNo: origSale?.invno || sr.saleid,
-        remarks: sr.reason || undefined,
+        remarks: [
+          sr.reason || '',
+          !isPartyReturn && origSale ? `AccountOn: ${origSale.acnton}` : '',
+        ].filter(Boolean).join(' · ') || undefined,
         erpAdjusted: true,
         createdBy,
         createdByName: createdBy,
         createdAt: nowIso,
         updatedAt: nowIso,
       });
+      if (isPartyReturn && partyId) addPartyDelta(partyId, -srAmt);
     }
 
     for (const cn of this.creditNotes) {
@@ -1743,6 +1955,8 @@ export class DevotechDumpCollector {
       const targetId = cn.acntid || cn.partyid;
       const p = this.parties.get(targetId);
       const name = this.getHeadName(targetId);
+      const cnAmt = round2(cn.amt);
+      if (p && !keptPartyIds.has(targetId)) continue;
       partyLedgerNotes.push({
         id: `devo_cn_${cn.typeid}`,
         orgId: ORG_ID,
@@ -1753,7 +1967,7 @@ export class DevotechDumpCollector {
         custName: name,
         accountOn: 'normal',
         salesmanName: cn.smid && cn.smid !== '0' ? this.getHeadName(cn.smid) : undefined,
-        amount: round2(cn.amt),
+        amount: cnAmt,
         direction: 'credit',
         linkedInvoiceNo: cn.saleid && cn.saleid !== '0' ? this.sales.get(cn.saleid)?.invno || cn.saleid : undefined,
         remarks: cn.reason || 'Devotech Credit Note',
@@ -1763,6 +1977,7 @@ export class DevotechDumpCollector {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
+      if (p) addPartyDelta(targetId, -cnAmt);
     }
 
     // 10. Map Purchases
@@ -1842,7 +2057,7 @@ export class DevotechDumpCollector {
         else cashOutTotal += amt;
       }
 
-      if (isReceipt && this.parties.has(r.headid)) {
+      if (isReceipt && keptPartyIds.has(r.headid)) {
         const p = this.parties.get(r.headid)!;
         const code = makeCode('P', r.headid, p.code);
         recoveryVouchers.push({
@@ -1883,21 +2098,46 @@ export class DevotechDumpCollector {
           createdAt: nowIso,
           updatedAt: nowIso,
         });
+        addPartyDelta(r.headid, -amt);
+      } else if (!isReceipt && keptPartyIds.has(r.headid)) {
+        const p = this.parties.get(r.headid)!;
+        partyLedgerNotes.push({
+          id: `devo_cr_rev_${r.typeid}`,
+          orgId: ORG_ID,
+          voucherNo: `CR-REV-${r.typeid}`,
+          noteDate: r.date || todayDate,
+          noteType: 'debit_note',
+          custCode: makeCode('P', r.headid, p.code),
+          custName: partyName,
+          accountOn: 'normal',
+          salesmanName: smName || undefined,
+          amount: amt,
+          direction: 'debit',
+          remarks: r.reason || r.remarks || 'Devotech receipt reversal',
+          status: 'posted',
+          createdBy,
+          createdByName: createdBy,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        addPartyDelta(r.headid, amt);
       }
     }
 
-    // 11b. salepymnts (Invoice-wise Payments)
+    // 11b. salepymnts (Invoice-wise Payments — also emit RecoveryVoucher/reversal for Party sales!)
     for (const sp of this.salePayments) {
       if (!inRange(sp.date) || sp.amt === 0) continue;
       const sale = this.sales.get(sp.saleid);
       const isBank = Boolean(sp.bankid && sp.bankid !== '0' && bankHeadNameMap.has(sp.bankid));
       const partyName = sale ? this.getHeadName(sale.partyid) : `Sale #${sp.saleid}`;
+      const smName = sp.smid && sp.smid !== '0' ? this.getHeadName(sp.smid) : '';
       const amt = round2(Math.abs(sp.amt));
+      const isReceipt = sp.amt >= 0;
       cashBookEntries.push({
         id: `devo_sp_${sp.typeid}_${sp.saleid}`,
         orgId: ORG_ID,
         entryDate: sp.date || todayDate,
-        type: 'in',
+        type: isReceipt ? 'in' : 'out',
         category: 'Customer Receipt',
         partyName,
         amount: amt,
@@ -1911,17 +2151,91 @@ export class DevotechDumpCollector {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
-      if (isBank) bankInTotal += amt;
-      else cashInTotal += amt;
+      if (isBank) {
+        if (isReceipt) bankInTotal += amt;
+        else bankOutTotal += amt;
+      } else {
+        if (isReceipt) cashInTotal += amt;
+        else cashOutTotal += amt;
+      }
+
+      if (sale && sale.acnton.trim().toLowerCase() === 'party' && keptPartyIds.has(sale.partyid)) {
+        const p = this.parties.get(sale.partyid)!;
+        const code = makeCode('P', sale.partyid, p.code);
+        if (isReceipt) {
+          recoveryVouchers.push({
+            id: `devo_rv_sp_${sp.typeid}_${sp.saleid}`,
+            orgId: ORG_ID,
+            voucherNo: `SP-${sp.typeid}-${sale.invno}`,
+            voucherType: 'single',
+            voucherDate: sp.date || todayDate,
+            salesmanName: smName || 'Counter',
+            accountType: isBank ? 'bank' : 'cash',
+            accountName: isBank ? bankHeadNameMap.get(sp.bankid) || 'Bank' : 'Cash in Hand',
+            paymentMethod: isBank ? 'Bank Deposit' : 'Cash',
+            referenceNo: `INV-${sale.invno}`,
+            remarks: sp.remarks || `Invoice payment (${sp.term})`,
+            allowAdvance: true,
+            totalAmount: amt,
+            partyCount: 1,
+            invoiceCount: 1,
+            cashBookEntryId: `devo_sp_${sp.typeid}_${sp.saleid}`,
+            allocations: [],
+            partyBreakdowns: [
+              {
+                custCode: code,
+                custName: partyName,
+                settlementPartyName: partyName,
+                accountOn: 'normal',
+                area: this.getAreaLabel(p.areaid),
+                city: this.cities.get(this.areas.get(p.areaid)?.cityid || '')?.cityname || '',
+                salesmanName: smName || 'Counter',
+                amount: amt,
+                invoiceCount: 1,
+              },
+            ],
+            status: 'posted',
+            idempotencyKey: `devo_sp_${sp.typeid}_${sp.saleid}`,
+            createdBy,
+            createdByName: createdBy,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          addPartyDelta(sale.partyid, -amt);
+        } else {
+          partyLedgerNotes.push({
+            id: `devo_pln_sp_rev_${sp.typeid}_${sp.saleid}`,
+            orgId: ORG_ID,
+            voucherNo: `SP-REV-${sp.typeid}`,
+            noteDate: sp.date || todayDate,
+            noteType: 'debit_note',
+            custCode: code,
+            custName: partyName,
+            accountOn: 'normal',
+            salesmanName: smName || undefined,
+            amount: amt,
+            direction: 'debit',
+            linkedInvoiceNo: sale.invno,
+            remarks: sp.remarks || 'Devotech invoice payment reversal',
+            status: 'posted',
+            createdBy,
+            createdByName: createdBy,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          addPartyDelta(sale.partyid, amt);
+        }
+      }
     }
 
-    // 11c. cpymnts_misc (Cash & Bank Outgoing Payments / Expenses)
+    // 11c. cpymnts_misc (Cash & Bank Outgoing Payments / Expenses + Party Refunds)
     for (const py of this.cpymntsMisc) {
       if (!inRange(py.date) || py.amt === 0) continue;
       const isBank = Boolean(py.bankid && py.bankid !== '0' && bankHeadNameMap.has(py.bankid));
       const head = this.heads.get(py.headid);
       const headName = head?.headname || `Head #${py.headid}`;
       const amt = round2(Math.abs(py.amt));
+      const isOut = py.amt >= 0;
       const isSupplier = this.comps.has(py.headid);
       const isSalary = SALARY_NAME_PATTERN.test(headName);
       const isExpense = EXPENSE_NAME_PATTERN.test(headName);
@@ -1934,7 +2248,7 @@ export class DevotechDumpCollector {
         id: `devo_cp_${py.typeid}`,
         orgId: ORG_ID,
         entryDate: py.date || todayDate,
-        type: 'out',
+        type: isOut ? 'out' : 'in',
         category,
         partyName: headName,
         amount: amt,
@@ -1947,10 +2261,39 @@ export class DevotechDumpCollector {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
-      if (isBank) bankOutTotal += amt;
-      else cashOutTotal += amt;
+      if (isBank) {
+        if (isOut) bankOutTotal += amt;
+        else bankInTotal += amt;
+      } else {
+        if (isOut) cashOutTotal += amt;
+        else cashInTotal += amt;
+      }
 
-      if (isSalary || isExpense) {
+      if (keptPartyIds.has(py.headid)) {
+        const p = this.parties.get(py.headid)!;
+        partyLedgerNotes.push({
+          id: `devo_pln_cp_${py.typeid}`,
+          orgId: ORG_ID,
+          voucherNo: `CP-${py.typeid}`,
+          noteDate: py.date || todayDate,
+          noteType: isOut ? 'debit_note' : 'credit_note',
+          custCode: makeCode('P', py.headid, p.code),
+          custName: headName,
+          accountOn: 'normal',
+          salesmanName: py.smid && py.smid !== '0' ? this.getHeadName(py.smid) : undefined,
+          amount: amt,
+          direction: isOut ? 'debit' : 'credit',
+          remarks: [py.reason, py.remarks].filter(Boolean).join(' · ') || 'Devotech payment to party',
+          status: 'posted',
+          createdBy,
+          createdByName: createdBy,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        addPartyDelta(py.headid, isOut ? amt : -amt);
+      }
+
+      if (isOut && (isSalary || isExpense)) {
         expenses.push({
           id: `devo_exp_${py.typeid}`,
           orgId: ORG_ID,
@@ -1983,12 +2326,13 @@ export class DevotechDumpCollector {
         continue;
       }
       const amt = round2(Math.abs(dep.amt));
+      const isIn = dep.amt >= 0;
       const bName = bankHeadNameMap.get(dep.bankid) || this.getHeadName(dep.bankid);
       cashBookEntries.push({
         id: `devo_dep_${dep.typeid}`,
         orgId: ORG_ID,
         entryDate: dep.bankdate || todayDate,
-        type: 'in',
+        type: isIn ? 'in' : 'out',
         category: 'Other',
         partyName: `Cash Deposit → ${bName}`,
         amount: amt,
@@ -2001,7 +2345,100 @@ export class DevotechDumpCollector {
         createdAt: nowIso,
         updatedAt: nowIso,
       });
-      bankInTotal += amt;
+      if (isIn) bankInTotal += amt;
+      else bankOutTotal += amt;
+    }
+
+    // 11e. headled bank-wid (Bank Withdrawals) & non-sales/return/receipt party entries (purc, trans, jvs)
+    let bankWithdrawalCount = 0;
+    for (let i = 0; i < this.headled.length; i++) {
+      const hl = this.headled[i];
+      if (!inRange(hl.date) || hl.amt === 0) continue;
+      if (hl.type === 'bank-wid') {
+        const amt = round2(Math.abs(hl.amt));
+        const isOut = hl.amt < 0;
+        const bName = bankHeadNameMap.get(hl.headid) || this.getHeadName(hl.headid);
+        cashBookEntries.push({
+          id: `devo_bwid_${hl.typeid || i}_${i}`,
+          orgId: ORG_ID,
+          entryDate: hl.date || todayDate,
+          type: isOut ? 'out' : 'in',
+          category: 'Other',
+          partyName: bName,
+          amount: amt,
+          paymentMethod: 'bank',
+          bankId: `devo_bank_${hl.headid}`,
+          bankName: bName,
+          chequeOrRefNo: hl.typeid ? `BW-${hl.typeid}` : undefined,
+          notes: hl.detail || 'Devotech bank withdrawal',
+          createdBy,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        if (isOut) bankOutTotal += amt;
+        else bankInTotal += amt;
+        bankWithdrawalCount++;
+      } else if (
+        keptPartyIds.has(hl.headid) &&
+        (hl.type === 'purc' || hl.type === 'trans' || hl.type === 'jvs')
+      ) {
+        const p = this.parties.get(hl.headid)!;
+        const amt = round2(Math.abs(hl.amt));
+        const isDebit = hl.amt >= 0;
+        partyLedgerNotes.push({
+          id: `devo_pln_hl_${hl.type}_${hl.typeid || i}_${i}`,
+          orgId: ORG_ID,
+          voucherNo: `${hl.type.toUpperCase()}-${hl.typeid || i}`,
+          noteDate: hl.date || todayDate,
+          noteType: isDebit ? 'debit_note' : 'credit_note',
+          custCode: makeCode('P', hl.headid, p.code),
+          custName: this.getHeadName(hl.headid),
+          accountOn: 'normal',
+          amount: amt,
+          direction: isDebit ? 'debit' : 'credit',
+          remarks: hl.detail || `Devotech ${hl.type} entry`,
+          status: 'posted',
+          createdBy,
+          createdByName: createdBy,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        addPartyDelta(hl.headid, hl.amt);
+      }
+    }
+
+    // 11f. Reconcile exact per-party closing against Devotech headled (handles rounding & manual sales/srtrn/sp overrides)
+    let reconciliationAdjustmentCount = 0;
+    let reconciliationVarianceRaw = 0;
+    const adjDate = to || detectedDateRange.max || todayDate;
+    for (const hid of keptPartyIds) {
+      const targetClosing = partyClosingTargetMap.get(hid) || 0;
+      const opening = partyOpeningMap.get(hid) || 0;
+      const computedClosing = round2(opening + (partyComputedDelta.get(hid) || 0));
+      const variance = round2(targetClosing - computedClosing);
+      reconciliationVarianceRaw = round2(reconciliationVarianceRaw + variance);
+      if (Math.abs(variance) >= 0.01) {
+        reconciliationAdjustmentCount++;
+        const isDebit = variance > 0;
+        partyLedgerNotes.push({
+          id: `devo_pln_adj_${hid}`,
+          orgId: ORG_ID,
+          voucherNo: `DEVO-ADJ-${partyCodeMap.get(hid) || hid}`,
+          noteDate: adjDate,
+          noteType: isDebit ? 'debit_note' : 'credit_note',
+          custCode: partyCodeMap.get(hid) || makeCode('P', hid),
+          custName: this.getHeadName(hid),
+          accountOn: 'normal',
+          amount: Math.abs(variance),
+          direction: isDebit ? 'debit' : 'credit',
+          remarks: 'Devotech headled reconciliation adjustment (rounding / manual override)',
+          status: 'posted',
+          createdBy,
+          createdByName: createdBy,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
     }
 
     // 12. Map COA Accounts (from type='heads') & Journal Vouchers (jvs + jvtrans)
@@ -2095,6 +2532,30 @@ export class DevotechDumpCollector {
         count: 0,
       });
     }
+    if (skippedStats.partiesSkipped > 0 || skippedStats.itemsSkipped > 0 || skippedStats.zeroStockBatchesSkipped > 0) {
+      warnings.push({
+        severity: 'info',
+        code: 'CLEANUP_FILTER_APPLIED',
+        message: `Cleanup filter ne skip kiya: ${skippedStats.partiesSkipped} parties (bal Rs. ${Math.round(skippedStats.skippedPartyBalance).toLocaleString('en-US')}), ${skippedStats.salesmenSkipped} salesmen, ${skippedStats.medRepsSkipped} med.reps, ${skippedStats.vendorsSkipped} companies, ${skippedStats.itemsSkipped} items, ${skippedStats.zeroStockBatchesSkipped} empty (0-stock) batches.`,
+        count: skippedStats.partiesSkipped + skippedStats.itemsSkipped + skippedStats.zeroStockBatchesSkipped,
+      });
+    }
+    if (cleanup.ignoreInactive && skippedStats.partiesInactiveWithRecentTxn > 0) {
+      warnings.push({
+        severity: 'warning',
+        code: 'INACTIVE_PARTIES_WITH_TXN',
+        message: `${skippedStats.partiesInactiveWithRecentTxn} inactive parties mein ${cutoff || 'recent'} ke baad bhi transactions mile hain — filter ne unhein ignore kar diya hai.`,
+        count: skippedStats.partiesInactiveWithRecentTxn,
+      });
+    }
+    if (salesWhtTotal > 0) {
+      warnings.push({
+        severity: 'info',
+        code: 'WHT_INCLUDED_IN_TOTALS',
+        message: `Invoices total mein Rs. ${Math.round(salesWhtTotal).toLocaleString('en-US')} WHT (u/s 236H/G) shamil kiya gaya hai taake Devotech headled se 100% match kare.`,
+        count: invoices.filter((inv) => (inv.whtAmount || 0) > 0).length,
+      });
+    }
 
     const topCustomers = [...partyClosingMap.values()]
       .sort((a, b) => Math.abs(b.closing) - Math.abs(a.closing))
@@ -2104,12 +2565,24 @@ export class DevotechDumpCollector {
     medRepSummaries.sort((a, b) => Math.abs(b.closingBalance) - Math.abs(a.closingBalance));
     bankSummaries.sort((a, b) => b.txnCount - a.txnCount);
 
+    const unmappedTables: DevotechUnmappedTable[] = Object.entries(this.tableCounts)
+      .filter(([table, count]) => count > 0 && !RELEVANT_TABLES.has(table))
+      .sort((a, b) => b[1] - a[1])
+      .map(([table, rowCount]) => ({
+        table,
+        rowCount,
+        suggestedFeature: classifyUnmappedDevotechTable(table),
+      }));
+
     return {
       sourceFiles: [...this.sourceFiles],
       totalLines: this.totalLines,
       totalRows: this.totalRows,
       tableCounts: { ...this.tableCounts },
+      unmappedTables,
       dateFilterApplied: dateFilter,
+      cleanupFilterApplied: cleanup,
+      skippedStats,
       detectedDateRange,
       salesDateRange,
       warnings,
@@ -2126,6 +2599,8 @@ export class DevotechDumpCollector {
         salesInvoiceCount: invoices.length,
         salesLineCount: distributionSales.length,
         salesGrossTotal: round2(salesGrossTotal),
+        salesNetExWhtTotal: round2(salesNetExWhtTotal),
+        salesWhtTotal: round2(salesWhtTotal),
         salesReturnCount: pharmaReturns.length,
         creditNoteCount: this.creditNotes.filter((cn) => inRange(cn.date)).length,
         salesmanCount: salesmenDocs.length,
@@ -2139,6 +2614,9 @@ export class DevotechDumpCollector {
         productCount: products.length,
         batchCount: stockBatches.length,
         jvCount: journalVouchers.length,
+        bankWithdrawalCount,
+        reconciliationAdjustmentCount,
+        reconciliationVarianceRaw,
       },
       bankSummaries,
       salesmanSummaries,
@@ -2168,6 +2646,73 @@ export class DevotechDumpCollector {
   }
 }
 
+export function classifyUnmappedDevotechTable(tableName: string): string {
+  const t = tableName.toLowerCase();
+  if (/adj|dmg|damage|expire|expiry|waste|scrap|short|loss|claim/.test(t)) return 'Stock Adjustments / Expiry & Claims';
+  if (/trnsf|transfer|move|godown|warehouse|store/.test(t)) return 'Warehouse / Stock Transfer';
+  if (/prtrn|purcret|preturn|pr_item|purchret/.test(t)) return 'Purchase Returns (Company)';
+  if (/order|ord|book|demand|po_|indnt/.test(t)) return 'Orders / Booking';
+  if (/schm|scheme|offer|bonus|promo|disc|rate/.test(t)) return 'Schemes / Offers / Special Rates';
+  if (/dr|doc|doctor|invest|gift|sample|presc/.test(t)) return 'Doctors / Investments / Samples';
+  if (/chq|cheque|pdc|recon|deposit|slip/.test(t)) return 'PDC Cheques / Bank Reconciliation';
+  if (/sal|pay|emp|staff|att|leave|loan|adv|bonus_emp/.test(t)) return 'Payroll / Attendance / Staff Loans';
+  if (/tgt|target|quota|incentive|comm/.test(t)) return 'Sales Targets / Incentives';
+  if (/route|beat|visit|plan|tour|area|zone|terri/.test(t)) return 'Routes / Beats / Coverage';
+  if (/tax|wht|gst|fbr|ntn|filer|cpr|challan/.test(t)) return 'Tax / WHT / FBR Compliance';
+  if (/user|role|perm|right|login|audit|log|hist|trail/.test(t)) return 'Users / Permissions / Audit Logs';
+  if (/set|cfg|config|opt|pref|param|comp_info|firm/.test(t)) return 'System Settings / Preferences';
+  if (/bill|gate|disp|deliv|chln|van|driver|veh/.test(t)) return 'Delivery / Gate Pass / Dispatch';
+  if (/cat|type|grp|brand|unit|pack|mfg|supp/.test(t)) return 'Master Lookup / Categories';
+  if (/sms|msg|mail|notif|alert|remind/.test(t)) return 'Alerts / SMS / Notifications';
+  if (/bal|close|open|fy|year|period/.test(t)) return 'Period Closing / Opening Balances';
+  return 'Other Devotech Table (Review)';
+}
+
+export type DetectedSqlEncoding = 'utf-8' | 'utf-16le' | 'utf-16be';
+
+export type DetectedSqlContainer = 'gzip' | 'pgdmp' | 'zip' | 'plain' | 'empty';
+
+/**
+ * Inspects leading magic bytes of a backup file so uploads never rely solely
+ * on filename extensions (handles .sql.gz, misnamed plain .sql, UTF-16LE, PGDMP, ZIP).
+ */
+export function detectSqlContainer(header: Uint8Array): DetectedSqlContainer {
+  if (!header || header.length === 0) return 'empty';
+  if (header.length >= 2 && header[0] === 0x1f && header[1] === 0x8b) return 'gzip';
+  if (
+    header.length >= 5 &&
+    header[0] === 0x50 &&
+    header[1] === 0x47 &&
+    header[2] === 0x44 &&
+    header[3] === 0x4d &&
+    header[4] === 0x50
+  ) {
+    return 'pgdmp';
+  }
+  if (header.length >= 4 && header[0] === 0x50 && header[1] === 0x4b && header[2] === 0x03 && header[3] === 0x04) {
+    return 'zip';
+  }
+  return 'plain';
+}
+
+export function detectTextEncoding(header: Uint8Array): DetectedSqlEncoding {
+  if (header.length >= 2 && header[0] === 0xff && header[1] === 0xfe) return 'utf-16le';
+  if (header.length >= 2 && header[0] === 0xfe && header[1] === 0xff) return 'utf-16be';
+  return 'utf-8';
+}
+
+export type DevotechDetectedFormat = 'gzip' | 'plain_sql' | 'pg_custom_backup' | 'zip';
+
+export function detectDevotechFileFormat(headerBytes: Uint8Array, fileName = ''): DevotechDetectedFormat {
+  const c = detectSqlContainer(headerBytes);
+  if (c === 'gzip') return 'gzip';
+  if (c === 'pgdmp') return 'pg_custom_backup';
+  if (c === 'zip') return 'zip';
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.gz') || lower.endsWith('.gzip')) return 'gzip';
+  return 'plain_sql';
+}
+
 /**
  * Streams one or more browser File objects (.sql or .sql.gz) in chunks
  * without loading the entire 500MB+ text into a single string!
@@ -2176,7 +2721,8 @@ export async function scanDevotechSqlFiles(
   files: File[],
   dateFilter: DevotechDateFilter,
   onProgress?: (p: DevotechProgress) => void,
-  createdBy = 'Devotech Import'
+  createdBy = 'Devotech Import',
+  cleanupFilter?: Partial<DevotechCleanupFilter>
 ): Promise<{ collector: DevotechDumpCollector; scan: DevotechScanResult }> {
   const collector = new DevotechDumpCollector();
   const totalFiles = files.length;
@@ -2184,16 +2730,36 @@ export async function scanDevotechSqlFiles(
   for (let fi = 0; fi < totalFiles; fi++) {
     const file = files[fi];
     collector.startFile(file.name);
-    const isGzip = file.name.toLowerCase().endsWith('.gz');
     const totalBytes = Math.max(1, file.size);
     let bytesRead = 0;
+    const rowsBeforeFile = collector.totalRows;
+    let sawInsertInto = false;
 
+    if (file.size === 0) {
+      throw new Error(`"${file.name}" khali (0 bytes) hai. Neeche CMD command se dubara valid .sql ya .sql.gz banayein.`);
+    }
+
+    const headBuf = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    const container = detectSqlContainer(headBuf);
+    if (container === 'pgdmp') {
+      throw new Error(
+        `"${file.name}" ek raw PostgreSQL .backup file hai (PGDMP format). Pehle neeche "Windows CMD Commands" se Option A1 (.sql.gz) ya Option B (.sql) banayein aur phir woh upload karein.`
+      );
+    }
+    if (container === 'zip') {
+      throw new Error(
+        `"${file.name}" ek .zip archive hai (gzip .sql.gz nahi). Pehle zip extract kar ke andar ki .sql file upload karein.`
+      );
+    }
+
+    const isGzip = container === 'gzip';
     let stream: ReadableStream<Uint8Array> = file.stream();
     if (isGzip) {
       if (typeof DecompressionStream === 'undefined') {
-        throw new Error('Is browser mein .gz decompress support nahi hai — seedhi .sql file ya split files upload karein.');
+        throw new Error(
+          'Is browser mein .sql.gz decompress support nahi hai — seedhi .sql file (Option B) ya split files upload karein.'
+        );
       }
-      // Track raw compressed bytes via TransformStream so progress bar stays accurate
       const meter = new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           bytesRead += chunk.byteLength;
@@ -2206,43 +2772,93 @@ export async function scanDevotechSqlFiles(
     }
 
     const reader = stream.getReader();
-    const decoder = new TextDecoder('utf-8');
+    let decoder: TextDecoder | null = null;
     let remainder = '';
     let lastReportAt = 0;
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!isGzip) bytesRead += value.byteLength;
-      const text = remainder + decoder.decode(value, { stream: true });
-      const lines = text.split('\n');
-      remainder = lines.pop() ?? '';
-      for (let i = 0; i < lines.length; i++) {
-        collector.processLine(lines[i]);
-      }
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        if (!isGzip) bytesRead += value.byteLength;
 
-      const now = Date.now();
-      if (onProgress && now - lastReportAt >= 120) {
-        lastReportAt = now;
-        const pct = Math.min(99, Math.round(((fi + Math.min(1, bytesRead / totalBytes)) / totalFiles) * 95));
-        onProgress({
-          phase: 'reading',
-          fileName: file.name,
-          fileIndex: fi + 1,
-          totalFiles,
-          bytesRead: Math.min(bytesRead, file.size),
-          totalBytes: file.size,
-          linesRead: collector.totalLines,
-          rowsParsed: collector.totalRows,
-          currentTable: collector.getCurrentTable(),
-          pct,
-        });
-        await new Promise((r) => setTimeout(r, 0));
+        if (!decoder) {
+          const enc = detectTextEncoding(value);
+          decoder = new TextDecoder(enc, { fatal: false });
+        }
+
+        const text = remainder + decoder.decode(value, { stream: true });
+        const lines = text.split('\n');
+        remainder = lines.pop() ?? '';
+        for (let i = 0; i < lines.length; i++) {
+          const ln = lines[i];
+          if (!sawInsertInto && ln.length > 11 && /^INSERT\s+INTO\s+/i.test(ln)) {
+            sawInsertInto = true;
+          }
+          collector.processLine(ln);
+        }
+
+        const now = Date.now();
+        if (onProgress && now - lastReportAt >= 120) {
+          lastReportAt = now;
+          const pct = Math.min(99, Math.round(((fi + Math.min(1, bytesRead / totalBytes)) / totalFiles) * 95));
+          onProgress({
+            phase: 'reading',
+            fileName: file.name,
+            fileIndex: fi + 1,
+            totalFiles,
+            bytesRead: Math.min(bytesRead, file.size),
+            totalBytes: file.size,
+            linesRead: collector.totalLines,
+            rowsParsed: collector.totalRows,
+            currentTable: collector.getCurrentTable(),
+            pct,
+          });
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      }
+    } catch (err) {
+      // If gzip failed at trailing footer/CRC AFTER valid rows were parsed, warn in logs & keep rows.
+      if (isGzip && collector.totalRows > rowsBeforeFile) {
+        console.warn('Gzip stream ended early after parsing rows:', err);
+      } else {
+        const detail = err instanceof Error ? err.message : String(err);
+        if (isGzip) {
+          throw new Error(
+            `"${file.name}" (.sql.gz) decompress nahi ho saki (${detail}). Option A1/A2 command se dubara clean .sql.gz banayein ya seedhi .sql (Option B) upload karein.`
+          );
+        }
+        throw new Error(`"${file.name}" read nahi ho saki: ${detail}`);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // ignore lock release errors
       }
     }
 
-    remainder += decoder.decode();
-    if (remainder.length > 0) collector.processLine(remainder);
+    if (decoder) {
+      remainder += decoder.decode();
+    }
+    if (remainder.length > 0) {
+      if (!sawInsertInto && /^INSERT\s+INTO\s+/i.test(remainder)) sawInsertInto = true;
+      collector.processLine(remainder);
+    }
+
+    if (collector.totalRows === rowsBeforeFile) {
+      if (sawInsertInto) {
+        throw new Error(
+          `"${file.name}" mein COPY ke bajaye INSERT INTO format hai. Devotech importer ke liye pg_restore.exe bina --inserts flag ke chalayein (neeche diye gaye CMD commands use karein).`
+        );
+      }
+      if (file.name.toLowerCase().endsWith('.gz') && !isGzip) {
+        throw new Error(
+          `"${file.name}" ka naam .gz hai lekin andar valid gzip/SQL COPY data nahi mila. Neeche "Windows CMD Commands" se clean .sql.gz (Option A1/A2) ya .sql (Option B) bana kar upload karein.`
+        );
+      }
+    }
   }
 
   onProgress?.({
@@ -2258,7 +2874,7 @@ export async function scanDevotechSqlFiles(
     pct: 97,
   });
 
-  const scan = collector.buildScanResult(dateFilter, createdBy);
+  const scan = collector.buildScanResult(dateFilter, createdBy, cleanupFilter);
 
   onProgress?.({
     phase: 'done',

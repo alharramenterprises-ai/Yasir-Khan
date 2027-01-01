@@ -143,6 +143,23 @@ const MODULE_RICH_META: Record<
     ],
     categoryOverride: 'Reports',
   },
+  devotech_reports: {
+    subtitle: 'Daily, Monthly, Customer Ledger, Block Investment, Expiry Intimation, Closing & Drop Up/Down',
+    keywords: [
+      'devotech reports',
+      'daily report',
+      'monthly report',
+      'customer ledger',
+      'block investment',
+      'expiry intimation',
+      'monthly closing',
+      'party closing',
+      'drop up down',
+      'portal reports',
+      'd4',
+    ],
+    categoryOverride: 'Reports',
+  },
   item_ledger: {
     subtitle: 'Batch-wise Item Ledger under CCV with Expiry Date, Received, Issued, Bonus & Balance',
     keywords: [

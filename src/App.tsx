@@ -133,10 +133,13 @@ import {
   type DevotechImportMeta,
 } from './lib/devotechPersistence';
 import {
+  isModuleAllowedInPortalMode,
   resolveInitialPortalReadOnly,
   setPortalReadOnlyMode,
 } from './lib/devotechPortalMode';
 import {
+  clearExtensionsLocal,
+  createEmptyExtensionsState,
   fetchExtensionsFromServer,
   loadExtensionsLocal,
   persistExtensionsState,
@@ -231,6 +234,7 @@ import {
 import { fetchWarehouseReceipts } from './lib/warehouseReceiptService';
 import { WarehouseReceiptsView } from './components/modules/WarehouseReceiptsView';
 import {
+  clearAllErpDataOnServer,
   fetchDevotechServerStatus,
   fetchPortalReadOnlyMode,
   fetchWorkspaceFromServer,
@@ -247,6 +251,7 @@ import {
   ErpBackupBundle,
   ErpBackupDataset,
   buildBackupBundle,
+  clearBackupVault,
   downloadBackupJson,
   getBackupPreferences,
   listBackupSnapshots,
@@ -256,6 +261,7 @@ import {
 import {
   OFFLINE_QUEUE_EVENT,
   applyOutboxOverlayToDataset,
+  clearOfflineDatasetCaches,
   getOfflineQueue,
   isLikelyOfflineError,
   loadDevotechSnapshot,
@@ -376,7 +382,9 @@ function ErpWorkspace() {
     clearOfflineAdminPin,
     logout,
   } = useAuth();
-  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [activeModule, setActiveModule] = useState<ModuleId>(() =>
+    resolveInitialPortalReadOnly(null, false) ? 'devotech_reports' : 'dashboard'
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [loadingData, setLoadingData] = useState(true);
@@ -567,6 +575,19 @@ function ErpWorkspace() {
   };
 
   const customModules = profile?.role !== 'admin' ? profile?.allowedModules : undefined;
+
+  // In Reporting Portal Mode, keep users strictly on Reports, Tracking, and SQL Import screens
+  useEffect(() => {
+    if (!portalReadOnly) return;
+    if (isModuleAllowedInPortalMode(activeModule)) return;
+    if (canAccessModule(effectiveRole, 'devotech_reports', customModules)) {
+      setActiveModule('devotech_reports');
+    } else if (canAccessModule(effectiveRole, 'party_ledger', customModules)) {
+      setActiveModule('party_ledger');
+    } else if (canAccessModule(effectiveRole, 'mr_sales', customModules)) {
+      setActiveModule('mr_sales');
+    }
+  }, [portalReadOnly, activeModule, effectiveRole, customModules]);
   const brand = useMemo(() => resolveBrandIdentity(settings), [settings]);
   const erpName = brand.softwareName;
   const companyDisplayName = brand.companyName;
@@ -630,10 +651,74 @@ function ErpWorkspace() {
       }
       if (ds.devotechMeta?.importedAt) {
         devotechMetaRef.current = ds.devotechMeta;
+      } else {
+        devotechMetaRef.current = undefined;
       }
     },
     [effectiveRole]
   );
+
+  const WORKSPACE_CLEARED_ACK_KEY = 'alharram_workspace_cleared_ack_v1';
+
+  const purgeLocalCachesForClear = useCallback(async (clearedIso: string) => {
+    devotechMetaRef.current = undefined;
+    clearExtensionsLocal();
+    setExtensionsState(createEmptyExtensionsState());
+    try {
+      localStorage.removeItem('alharram_last_sync_at_v1');
+      localStorage.removeItem('alharram_ft_breadcrumbs_v1');
+      localStorage.removeItem('alharram_ft_checkins_v1');
+      localStorage.removeItem('alharram_ft_alerts_v1');
+      localStorage.setItem(WORKSPACE_CLEARED_ACK_KEY, clearedIso);
+    } catch {
+      // ignore storage errors
+    }
+    setLastSyncedAt(null);
+    await Promise.allSettled([
+      clearOfflineDatasetCaches(),
+      clearBackupVault(),
+    ]);
+  }, []);
+
+  const resetAllErpReactState = useCallback(() => {
+    setCustomers([]);
+    setVendors([]);
+    setProducts([]);
+    setInvoices([]);
+    setPurchaseOrders([]);
+    setExpenses([]);
+    setDistributionSales([]);
+    setStockBatches([]);
+    setCustomerTargets([]);
+    setItemRates([]);
+    setInvestments([]);
+    setCashBookEntries([]);
+    setBanks([]);
+    setClaims([]);
+    setClaimSettlements([]);
+    setSalesOffers([]);
+    setPdcCheques([]);
+    setComplianceLogs([]);
+    setBatchRecalls([]);
+    setDamagedStock([]);
+    setAvailabilities([]);
+    setSalesReps([]);
+    setSalesRepTargets([]);
+    setBookerOrders([]);
+    setAttendanceLogs([]);
+    setRepLocations([]);
+    setRecoveryVouchers([]);
+    setPartyLedgerNotes([]);
+    setSalarySlips([]);
+    setCcvs([]);
+    setCcvInvoiceLocks([]);
+    setCcvNotifications([]);
+    setSalesmen([]);
+    setWarehouseReceipts([]);
+    setPharmaReturns([]);
+    setInvoiceItemsById({});
+    devotechMetaRef.current = undefined;
+  }, []);
 
   const reloadInFlightRef = useRef(false);
   const queuedSilentReloadRef = useRef(false);
@@ -689,6 +774,20 @@ function ErpWorkspace() {
       try {
         const res = await fetchWorkspaceFromServer<ErpBackupDataset>();
         const ws = res.dataset;
+        const staffClearedIso = res.workspaceClearedAt || null;
+        if (staffClearedIso) {
+          let localAckMs = 0;
+          try {
+            const rawAck = localStorage.getItem(WORKSPACE_CLEARED_ACK_KEY);
+            localAckMs = rawAck ? Date.parse(rawAck) || 0 : 0;
+          } catch {
+            localAckMs = 0;
+          }
+          const srvClearedMs = Date.parse(staffClearedIso) || 0;
+          if (srvClearedMs > localAckMs) {
+            await purgeLocalCachesForClear(staffClearedIso);
+          }
+        }
         const normalized: ErpBackupDataset = {
           settings: ws.settings || DEFAULT_SETTINGS,
           customers: ws.customers || [],
@@ -731,12 +830,14 @@ function ErpWorkspace() {
               )
             : normalized;
         applyDatasetState(patched);
-        recordSyncTimestamp(res.lastSyncedAt || new Date().toISOString());
+        if (res.lastSyncedAt) {
+          recordSyncTimestamp(res.lastSyncedAt);
+        }
         void saveOfflineDatasetCache(profile.uid, patched);
         void fetchPortalReadOnlyMode().then((flag) => {
           if (typeof flag === 'boolean') applyPortalReadOnly(flag);
         });
-        if (!res.lastSyncedAt) {
+        if (!res.lastSyncedAt && !res.workspaceClearedAt) {
           setActionBanner({
             tone: 'error',
             message: 'Server workspace data abhi sync nahi hua. Admin account se ek dafa online login karke sync karein.',
@@ -979,15 +1080,36 @@ function ErpWorkspace() {
       // Preserve persisted Devotech SQL import snapshot across reloads/remote syncs while overlaying newer live Firestore records
       let datasetWithDevotech = fullDataset;
       let activeMeta: DevotechImportMeta | undefined;
+      let suppressServerMirror = false;
       try {
         let devoSnap = await loadDevotechSnapshot();
-        const localImportedMs = devoSnap?.dataset?.devotechMeta?.importedAt
+        let localImportedMs = devoSnap?.dataset?.devotechMeta?.importedAt
           ? Date.parse(devoSnap.dataset.devotechMeta.importedAt) || 0
           : 0;
+        let activeClearedIso: string | null = null;
         if (typeof navigator === 'undefined' || navigator.onLine) {
           const srvStatus = await fetchDevotechServerStatus();
           if (typeof srvStatus?.portalReadOnly === 'boolean') {
             applyPortalReadOnly(srvStatus.portalReadOnly);
+          }
+          if (srvStatus?.workspaceClearedAt) {
+            activeClearedIso = srvStatus.workspaceClearedAt;
+            const srvClearedMs = Date.parse(srvStatus.workspaceClearedAt) || 0;
+            let localAckMs = 0;
+            try {
+              const rawAck = localStorage.getItem(WORKSPACE_CLEARED_ACK_KEY);
+              localAckMs = rawAck ? Date.parse(rawAck) || 0 : 0;
+            } catch {
+              localAckMs = 0;
+            }
+            if (srvClearedMs > localAckMs) {
+              await purgeLocalCachesForClear(srvStatus.workspaceClearedAt);
+              devoSnap = null;
+              localImportedMs = 0;
+            } else if (localImportedMs > 0 && localImportedMs <= srvClearedMs) {
+              devoSnap = null;
+              localImportedMs = 0;
+            }
           }
           const serverImportedMs = srvStatus?.importedAt ? Date.parse(srvStatus.importedAt) || 0 : 0;
           if (srvStatus?.hasSnapshot && serverImportedMs > localImportedMs) {
@@ -998,10 +1120,59 @@ function ErpWorkspace() {
             }
           }
         }
-        if (devoSnap?.dataset?.devotechMeta?.importedAt) {
+        const clearedMs = activeClearedIso ? Date.parse(activeClearedIso) || 0 : 0;
+        const snapImportedMs = devoSnap?.dataset?.devotechMeta?.importedAt
+          ? Date.parse(devoSnap.dataset.devotechMeta.importedAt) || 0
+          : 0;
+        if (devoSnap?.dataset?.devotechMeta?.importedAt && (clearedMs === 0 || snapImportedMs > clearedMs)) {
           datasetWithDevotech = mergeDatasetWithDevotechSnapshot(fullDataset, devoSnap.dataset);
           activeMeta = datasetWithDevotech.devotechMeta;
           devotechMetaRef.current = activeMeta;
+        } else if (activeClearedIso) {
+          // Workspace was explicitly cleared; suppress all pre-clear Firestore documents and wait for next .sql.gz upload
+          suppressServerMirror = true;
+          devotechMetaRef.current = undefined;
+          datasetWithDevotech = {
+            ...fullDataset,
+            customers: filterPostImportItems(custList, activeClearedIso),
+            vendors: filterPostImportItems(vendList, activeClearedIso),
+            products: filterPostImportItems(prodList, activeClearedIso),
+            invoices: filterPostImportItems(invList, activeClearedIso),
+            purchaseOrders: filterPostImportItems(poList, activeClearedIso),
+            expenses: filterPostImportItems(expList, activeClearedIso),
+            distributionSales: filterPostImportItems(distSalesList, activeClearedIso),
+            stockBatches: filterPostImportItems(batchList, activeClearedIso),
+            itemRates: filterPostImportItems(rateList, activeClearedIso),
+            customerTargets: filterPostImportItems(targetList, activeClearedIso),
+            investments: filterPostImportItems(investmentList, activeClearedIso),
+            cashBookEntries: filterPostImportItems(cashList, activeClearedIso),
+            salesReps: filterPostImportItems(repList, activeClearedIso),
+            salesRepTargets: filterPostImportItems(repTargetList, activeClearedIso),
+            bookerOrders: filterPostImportItems(orderList, activeClearedIso),
+            attendanceLogs: filterPostImportItems(attList, activeClearedIso),
+            repLocations: filterPostImportItems(locList, activeClearedIso),
+            recoveryVouchers: filterPostImportItems(recVoucherList, activeClearedIso),
+            partyLedgerNotes: filterPostImportItems(ledgerNoteList, activeClearedIso),
+            salarySlips: filterPostImportItems(salarySlipList, activeClearedIso),
+            ccvs: filterPostImportItems(ccvList, activeClearedIso),
+            ccvInvoiceLocks: filterPostImportItems(ccvLockList, activeClearedIso),
+            ccvNotifications: filterPostImportItems(ccvNotifList, activeClearedIso),
+            salesmen: filterPostImportItems(salesmenList, activeClearedIso),
+            warehouseReceipts: filterPostImportItems(warehouseReceiptList, activeClearedIso),
+            pharmaReturns: filterPostImportItems(pharmaReturnList, activeClearedIso),
+            banks: isRestrictedMR ? [] : filterPostImportItems(bankList, activeClearedIso),
+            devotechMeta: undefined,
+          };
+          if (!isRestrictedMR) {
+            setClaims(filterPostImportItems(claimList, activeClearedIso));
+            setClaimSettlements(filterPostImportItems(claimSettlementList, activeClearedIso));
+            setSalesOffers(filterPostImportItems(salesOfferList, activeClearedIso));
+            setPdcCheques(filterPostImportItems(pdcChequeList, activeClearedIso));
+            setComplianceLogs(filterPostImportItems(complianceLogList, activeClearedIso));
+            setBatchRecalls(filterPostImportItems(batchRecallList, activeClearedIso));
+            setDamagedStock(filterPostImportItems(damagedStockList, activeClearedIso));
+            setAvailabilities(filterPostImportItems(availabilityList, activeClearedIso));
+          }
         }
       } catch {
         // Non-fatal: continue with live Firestore dataset if local snapshot cannot be read
@@ -1028,7 +1199,9 @@ function ErpWorkspace() {
             )
           : datasetWithDevotech;
       applyDatasetState(syncedDataset);
-      recordSyncTimestamp(new Date().toISOString());
+      if (!suppressServerMirror) {
+        recordSyncTimestamp(new Date().toISOString());
+      }
 
       if (failedCollections.length > 0) {
         const preview = failedCollections.slice(0, 3).join('; ');
@@ -1040,6 +1213,7 @@ function ErpWorkspace() {
       } else {
         void saveOfflineDatasetCache(profile.uid, syncedDataset);
         const shouldMirrorToServer =
+          !suppressServerMirror &&
           (profile.role === 'admin' || profile.role === 'manager') &&
           reason !== 'remote_sync' &&
           reason !== 'remote_reconnect' &&
@@ -1122,6 +1296,15 @@ function ErpWorkspace() {
           });
           return;
         }
+        // Clear all cached ERP data immediately across tabs/devices when admin clears the workspace
+        if (evt.module === 'workspace' && evt.action === 'workspace.cleared') {
+          void purgeLocalCachesForClear(new Date().toISOString()).then(() => {
+            resetAllErpReactState();
+            applyPortalReadOnly(false);
+            scheduleSilentRefresh('remote_sync');
+          });
+          return;
+        }
         // Google sessions read directly from Firestore; ignore mirror-upload workspace.sync pings
         if (authMode === 'google' && evt.module === 'workspace' && evt.action === 'workspace.sync') {
           return;
@@ -1144,20 +1327,37 @@ function ErpWorkspace() {
   // Hydrate offline dataset cache immediately on startup for zero-delay offline UX
   useEffect(() => {
     if (!authReady || !profile || profile.status !== 'active') return;
+    let active = true;
     Promise.all([loadOfflineDatasetCache(profile.uid), getOfflineQueue()]).then(
       ([cached, queue]) => {
-        if (cached?.dataset) {
-          applyDatasetState(
-            applyOutboxOverlayToDataset(
-              cached.dataset,
-              queue,
-              profile.uid,
-              profile.displayName || 'Offline Staff'
-            )
-          );
+        if (!active || !cached?.dataset) return;
+        let clearedAckMs = 0;
+        try {
+          const rawAck = localStorage.getItem(WORKSPACE_CLEARED_ACK_KEY);
+          clearedAckMs = rawAck ? Date.parse(rawAck) || 0 : 0;
+        } catch {
+          clearedAckMs = 0;
         }
+        const importedMs = cached.dataset.devotechMeta?.importedAt
+          ? Date.parse(cached.dataset.devotechMeta.importedAt) || 0
+          : 0;
+        const cachedMs = cached.cachedAt ? Date.parse(cached.cachedAt) || 0 : 0;
+        if (clearedAckMs > 0 && Math.max(importedMs, cachedMs) <= clearedAckMs) {
+          return;
+        }
+        applyDatasetState(
+          applyOutboxOverlayToDataset(
+            cached.dataset,
+            queue,
+            profile.uid,
+            profile.displayName || 'Offline Staff'
+          )
+        );
       }
     );
+    return () => {
+      active = false;
+    };
   }, [authReady, profile, applyDatasetState]);
 
   useEffect(() => {
@@ -1536,17 +1736,18 @@ function ErpWorkspace() {
       setSalesReps(nextSalesReps);
       setPartyLedgerNotes(nextNotes);
 
+      const fullTakeover = Boolean(options.fullTakeover && mode === 'replace');
+
       if (options.modules.journalVouchers) {
+        const baseExt = fullTakeover ? createEmptyExtensionsState() : extensionsState;
         const nextExt: ErpExtensionsState = {
-          ...extensionsState,
-          coaAccounts: mergeById(extensionsState.coaAccounts, p.coaAccounts, 'merge'),
-          journalVouchers: mergeById(extensionsState.journalVouchers, p.journalVouchers, mode),
+          ...baseExt,
+          coaAccounts: mergeById(baseExt.coaAccounts, p.coaAccounts, 'merge'),
+          journalVouchers: mergeById(baseExt.journalVouchers, p.journalVouchers, mode),
           updatedAt: new Date().toISOString(),
         };
         await handleUpdateExtensions(nextExt);
       }
-
-      const fullTakeover = Boolean(options.fullTakeover && mode === 'replace');
 
       if (fullTakeover) {
         setCustomerTargets([]);
@@ -1576,6 +1777,7 @@ function ErpWorkspace() {
         applyMode: mode,
         replaceAll: fullTakeover,
         replacedModules: { ...options.modules },
+        unmappedTables: scan.unmappedTables || [],
       };
       devotechMetaRef.current = devotechMeta;
 
@@ -1682,6 +1884,18 @@ function ErpWorkspace() {
       warehouseReceipts,
     ]
   );
+
+  const handleClearAllData = useCallback(async () => {
+    const res = await clearAllErpDataOnServer();
+    await purgeLocalCachesForClear(res.workspaceClearedAt || new Date().toISOString());
+    resetAllErpReactState();
+    applyPortalReadOnly(false);
+    setActionBanner({
+      tone: 'success',
+      message: 'Saara purana data clear ho gaya hai. Ab sirf apni nayi .sql.gz file upload karein.',
+    });
+    return { workspaceClearedAt: res.workspaceClearedAt };
+  }, [applyPortalReadOnly, purgeLocalCachesForClear, resetAllErpReactState]);
 
   // Auto-flush offline outbox when internet returns and refresh multi-device updates when returning to foreground
   useEffect(() => {
@@ -2341,13 +2555,13 @@ function ErpWorkspace() {
           hasExpiredLicense={licenseAlertSummary.expired.length > 0}
           pendingReturnCount={
             effectiveRole === 'employee'
-              ? pharmaReturns.filter((r) => r.returnType === 'sales_return' && r.status === 'pending' && r.createdBy === actor.uid).length
-              : pharmaReturns.filter((r) => r.returnType === 'sales_return' && r.status === 'pending').length
+              ? pharmaReturns.filter((r) => r.status === 'pending' && r.returnType === 'sales_return' && r.createdBy === actor.uid).length
+              : pharmaReturns.filter((r) => r.status === 'pending' && r.returnType === 'sales_return').length
           }
           pendingTransferOutCount={
             effectiveRole === 'employee'
-              ? 0
-              : pharmaReturns.filter((r) => r.returnType === 'company_return' && r.status === 'pending').length
+              ? pharmaReturns.filter((r) => r.status === 'pending' && r.returnType === 'company_return' && r.createdBy === actor.uid).length
+              : pharmaReturns.filter((r) => r.status === 'pending' && r.returnType === 'company_return').length
           }
           activeRecallCount={batchRecalls.filter((r) => r.status === 'active').length}
           damageHoldCount={damagedStock.filter((d) => d.status === 'in_damage' || d.status === 'partial_out').length}
@@ -2356,6 +2570,7 @@ function ErpWorkspace() {
           syncingOutbox={syncingOutbox}
           lastSyncedAt={lastSyncedAt}
           onSyncNow={() => handleSyncOfflineQueue({ interactive: true })}
+          portalReadOnly={portalReadOnly}
         />
 
         {/* Online Reconnect Verification Banner when signed in via Offline PIN or Offline Reload */}
@@ -2573,9 +2788,9 @@ function ErpWorkspace() {
           <div className="bg-amber-50 border-b border-amber-300 px-4 sm:px-6 py-2 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-              <span className="font-bold text-amber-900">Devotech Portal (Read-Only)</span>
+              <span className="font-bold text-amber-900">Devotech Reporting &amp; Tracking Portal</span>
               <span className="text-amber-800">
-                — New entries (Invoice, Cash Book, Recovery, Purchase, Stock, Returns, CCV) filhal band hain. Sirf Reports, Exports &amp; SQL Import active hain.
+                — Working Devotech mein hogi; is ERP mein sirf Reporting, Tracking &amp; Daily SQL Import active hain (Invoice / Cash Receipt band).
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -2983,7 +3198,6 @@ function ErpWorkspace() {
 
           {activeModule === 'transfer_out' && canAccessModule(effectiveRole, 'transfer_out', customModules) && (
             <ReturnsHubView
-              mode="transfer_out"
               role={effectiveRole}
               actor={actor}
               companyName={settings.companyName}
@@ -2998,6 +3212,7 @@ function ErpWorkspace() {
               returnsList={pharmaReturns}
               salesmen={salesmen}
               salesReps={salesReps}
+              mode="transfer_out"
               onReload={loadWorkspaceData}
             />
           )}
@@ -3735,7 +3950,18 @@ function ErpWorkspace() {
               togglingPortalMode={togglingPortalMode}
               onTogglePortalReadOnly={handleTogglePortalReadOnly}
               onApplyImport={handleApplyDevotechImport}
+              onClearAllData={effectiveRole === 'admin' ? handleClearAllData : undefined}
+              currentDataCounts={{
+                customers: customers.length,
+                invoices: invoices.length,
+                distributionSales: distributionSales.length,
+                stockBatches: stockBatches.length,
+                cashBookEntries: cashBookEntries.length,
+                banks: banks.length,
+                sourceFile: devotechMetaRef.current?.sourceFiles?.[0] || '',
+              }}
               onNavigateModule={(mod) => setActiveModule(mod)}
+              savedUnmappedTables={devotechMetaRef.current?.unmappedTables}
               onExportCurrentJson={() => {
                 if (!latestBackupDatasetRef.current) return;
                 downloadBackupJson(buildBackupBundle(latestBackupDatasetRef.current, actor.displayName, 'manual'));

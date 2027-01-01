@@ -993,6 +993,38 @@ export async function loadDevotechSnapshot(): Promise<{ cachedAt: string; datase
   return loadOfflineDatasetCache(DEVOTECH_SNAPSHOT_KEY);
 }
 
+export async function clearDevotechSnapshot(): Promise<void> {
+  const idb = await openOfflineDb();
+  if (!idb) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = idb.transaction(STORE_DATASET, 'readwrite');
+      tx.objectStore(STORE_DATASET).delete(DEVOTECH_SNAPSHOT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function clearOfflineDatasetCaches(): Promise<void> {
+  const idb = await openOfflineDb();
+  if (!idb) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = idb.transaction([STORE_DATASET, STORE_OUTBOX], 'readwrite');
+      tx.objectStore(STORE_DATASET).clear();
+      tx.objectStore(STORE_OUTBOX).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+  notifyQueueChange();
+}
+
 export async function getOfflineQueue(): Promise<OfflineOutboxAction[]> {
   const idb = await openOfflineDb();
   if (!idb) return [];

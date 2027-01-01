@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   Database,
+  Download,
   FileArchive,
   FileSpreadsheet,
   FolderUp,
@@ -16,6 +17,7 @@ import {
   RotateCcw,
   ShieldCheck,
   Terminal,
+  Trash2,
   Upload,
   UserCheck,
   Users,
@@ -31,6 +33,7 @@ import {
   DevotechModuleKey,
   DevotechProgress,
   DevotechScanResult,
+  DevotechUnmappedTable,
   DevotechUploadMode,
   scanDevotechSqlFiles,
 } from '../../lib/devotechImportEngine';
@@ -55,9 +58,20 @@ interface DevotechImportViewProps {
   }>;
   onNavigateModule: (mod: ModuleId) => void;
   onExportCurrentJson?: () => void;
+  savedUnmappedTables?: DevotechUnmappedTable[];
   portalReadOnly?: boolean;
   togglingPortalMode?: boolean;
   onTogglePortalReadOnly?: (nextReadOnly: boolean) => Promise<void>;
+  onClearAllData?: () => Promise<{ workspaceClearedAt: string }>;
+  currentDataCounts?: {
+    customers: number;
+    invoices: number;
+    distributionSales: number;
+    stockBatches: number;
+    cashBookEntries: number;
+    banks: number;
+    sourceFile?: string;
+  };
 }
 
 type PreviewTab = 'banks' | 'customers' | 'salesmen' | 'medreps' | 'tables';
@@ -103,9 +117,12 @@ export function DevotechImportView({
   onApplyImport,
   onNavigateModule,
   onExportCurrentJson,
+  savedUnmappedTables = [],
   portalReadOnly = false,
   togglingPortalMode = false,
   onTogglePortalReadOnly,
+  onClearAllData,
+  currentDataCounts,
 }: DevotechImportViewProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadMode, setUploadMode] = useState<DevotechUploadMode>('full_dump');
@@ -122,6 +139,7 @@ export function DevotechImportView({
     ignoreInactive: true,
     ignoreDormantBeforeDate: '2026-07-01',
     ignoreZeroStockBatches: true,
+    keepNonZeroBalance: true,
   });
   const [dormantEnabled, setDormantEnabled] = useState(true);
 
@@ -144,6 +162,19 @@ export function DevotechImportView({
     serverSyncError?: string;
     importedSummary: string;
   } | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
+  const [clearDoneMsg, setClearDoneMsg] = useState<string | null>(null);
+  const [clearErrMsg, setClearErrMsg] = useState<string | null>(null);
+
+  const totalCurrentRecords = currentDataCounts
+    ? currentDataCounts.customers +
+      currentDataCounts.invoices +
+      currentDataCounts.distributionSales +
+      currentDataCounts.stockBatches +
+      currentDataCounts.cashBookEntries +
+      currentDataCounts.banks
+    : 0;
 
   const recipes = useMemo(() => buildDevotechCmdRecipes(backupPathInput.trim() || 'E:\\Devomanager\\backup\\YOUR_BACKUP.backup'), [backupPathInput]);
 
@@ -173,6 +204,7 @@ export function DevotechImportView({
     ignoreInactive: cf.ignoreInactive,
     ignoreDormantBeforeDate: dormOn ? cf.ignoreDormantBeforeDate : '',
     ignoreZeroStockBatches: cf.ignoreZeroStockBatches,
+    keepNonZeroBalance: Boolean(cf.keepNonZeroBalance),
   });
 
   const runScan = async (
@@ -300,6 +332,99 @@ export function DevotechImportView({
           </button>
         )}
       </section>
+
+      {/* Clean Reset / Clear All Old Data */}
+      {onClearAllData && role === 'admin' && (
+        <section className="bg-white border border-rose-200 rounded-xl p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <Trash2 className="w-4 h-4 mt-0.5 text-rose-600 shrink-0" />
+              <div>
+                <div className="text-xs font-bold text-slate-900">
+                  {totalCurrentRecords === 0
+                    ? 'System Bilkul Clean Hai — Sirf Nayi .sql.gz File Upload Karein'
+                    : `Abhi System Mein Purana Data Maujood Hai (${currentDataCounts?.customers || 0} parties, ${currentDataCounts?.invoices || 0} invoices, ${currentDataCounts?.stockBatches || 0} batches)`}
+                </div>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  {totalCurrentRecords === 0
+                    ? 'Saara purana / demo / pehle import kiya hua data clear ho chuka hai. Admin aur Staff logins safe hain.'
+                    : `Purana data clear karne se sirf login accounts & company settings mehfooz rahengi — baqi saara data delete ho jayega taake sirf aapki nayi .sql.gz file ka data rahe.${currentDataCounts?.sourceFile ? ` (Current file: ${currentDataCounts.sourceFile})` : ''}`}
+                </p>
+              </div>
+            </div>
+            {!confirmClearOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  setClearDoneMsg(null);
+                  setClearErrMsg(null);
+                  setConfirmClearOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold border border-rose-300 text-rose-700 bg-rose-50 hover:bg-rose-100 shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{totalCurrentRecords === 0 ? 'Dobara Clear Karein' : 'Saara Purana Data Clear Karein'}</span>
+              </button>
+            )}
+          </div>
+
+          {confirmClearOpen && (
+            <div className="rounded-lg border border-rose-300 bg-rose-50 p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="text-[11px] text-rose-900">
+                <strong>Confirm:</strong> Kya aap saare customers, invoices, sales, returns, stock, purchases, banks, cash book, ledgers, backups aur cache clear karna chahte hain? Login accounts mehfooz rahenge.
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={() => setConfirmClearOpen(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={clearingAll}
+                  onClick={async () => {
+                    setClearingAll(true);
+                    setClearErrMsg(null);
+                    setClearDoneMsg(null);
+                    try {
+                      await onClearAllData();
+                      setScan(null);
+                      setCollector(null);
+                      setSelectedFiles([]);
+                      setApplyDone(null);
+                      setConfirmClearOpen(false);
+                      setClearDoneMsg('Saara purana data clear ho gaya hai. Ab sirf apni nayi .sql.gz file upload karein.');
+                    } catch (err) {
+                      setClearErrMsg(err instanceof Error ? err.message : 'Data clear karne mein masla aaya.');
+                    } finally {
+                      setClearingAll(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50"
+                >
+                  {clearingAll ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  <span>{clearingAll ? 'Clearing...' : 'Haan, Saara Clear Karein'}</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {clearDoneMsg && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800 flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{clearDoneMsg}</span>
+            </div>
+          )}
+          {clearErrMsg && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-800">
+              {clearErrMsg}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Portal Read-Only Mode Switch */}
       {onTogglePortalReadOnly && (
@@ -465,7 +590,7 @@ export function DevotechImportView({
                 Change karne par preview foran update hota hai
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2.5">
               <label className="flex items-start gap-2 text-xs text-slate-800 bg-white border border-slate-200 rounded-lg p-2.5 cursor-pointer">
                 <input
                   type="checkbox"
@@ -514,6 +639,19 @@ export function DevotechImportView({
                 <span>
                   <strong className="block text-slate-900">Zero-stock batches ignore karein</strong>
                   <span className="text-[11px] text-slate-500">rmn = 0 (khali / purani batches skip)</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2 text-xs text-emerald-950 bg-emerald-50/70 border border-emerald-200 rounded-lg p-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(cleanupFilter.keepNonZeroBalance)}
+                  onChange={(e) => handleCleanupChange({ ...cleanupFilter, keepNonZeroBalance: e.target.checked })}
+                  className="mt-0.5 rounded border-emerald-400"
+                />
+                <span>
+                  <strong className="block text-emerald-950">Balance wali parties rakhein</strong>
+                  <span className="text-[11px] text-emerald-800">≠ Rs. 0 dues/advances kabhi skip nahi honge</span>
                 </span>
               </label>
             </div>
@@ -913,18 +1051,55 @@ export function DevotechImportView({
           {/* Unmapped Devotech Tables / Missing Feature Gap Report */}
           {scan.unmappedTables && scan.unmappedTables.length > 0 && (
             <section className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-2.5">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
                 <div>
                   <h3 className="text-xs font-bold text-amber-950">
                     Devotech Gap Report — {scan.unmappedTables.length} Extra Tables Is ERP Mein Abhi Mapped Nahi Hain
                   </h3>
                   <p className="text-[11px] text-amber-900/80 mt-0.5">
-                    Ye tables aap ki SQL file mein maujood hain (data ke saath), lekin abhi import engine inhein skip kar raha hai. Jin features ko aap chahain bata dein, hum unhein ERP mein add kar denge.
+                    Ye saari tables aap ki SQL file mein maujood hain (data ke saath), lekin abhi import engine inhein skip kar raha hai. Copy ya CSV download karke yahan paste kar dein taake hum batayein aur add karein.
                   </p>
                 </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const text = scan.unmappedTables
+                        .map((t, i) => `${i + 1}. ${t.table} (${t.rowCount.toLocaleString('en-US')} rows) — ${t.suggestedFeature}`)
+                        .join('\n');
+                      void handleCopy('unmapped_all', text);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-semibold hover:bg-amber-100"
+                  >
+                    {copiedKey === 'unmapped_all' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copiedKey === 'unmapped_all' ? 'Copied' : `Copy All (${scan.unmappedTables.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const rows = [
+                        'Table,Rows,Suggested Feature',
+                        ...scan.unmappedTables.map(
+                          (t) => `"${t.table.replace(/"/g, '""')}",${t.rowCount},"${t.suggestedFeature.replace(/"/g, '""')}"`
+                        ),
+                      ];
+                      const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = `devotech-extra-tables-${scan.unmappedTables.length}.csv`;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-900 text-white text-[11px] font-semibold hover:bg-amber-800"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-52 overflow-y-auto pr-1">
-                {scan.unmappedTables.slice(0, 36).map((t) => (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-96 overflow-y-auto pr-1">
+                {scan.unmappedTables.map((t) => (
                   <div
                     key={t.table}
                     className="bg-white border border-amber-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs"
@@ -1091,6 +1266,75 @@ export function DevotechImportView({
             )}
           </section>
         </>
+      )}
+
+      {/* Last Saved Gap Report (persisted across refreshes after an import) */}
+      {!scan && savedUnmappedTables.length > 0 && (
+        <section className="bg-amber-50/70 border border-amber-200 rounded-xl p-4 space-y-2.5">
+          <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2.5">
+            <div>
+              <h3 className="text-xs font-bold text-amber-950">
+                Last Import Gap Report — {savedUnmappedTables.length} Extra Devotech Tables
+              </h3>
+              <p className="text-[11px] text-amber-900/80 mt-0.5">
+                Pichle import mein skip ki gayi saari tables. Copy All ya CSV download karke dekh sakte hain.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const text = savedUnmappedTables
+                    .map((t, i) => `${i + 1}. ${t.table} (${t.rowCount.toLocaleString('en-US')} rows) — ${t.suggestedFeature}`)
+                    .join('\n');
+                  void handleCopy('saved_unmapped_all', text);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 text-[11px] font-semibold hover:bg-amber-100"
+              >
+                {copiedKey === 'saved_unmapped_all' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {copiedKey === 'saved_unmapped_all' ? 'Copied' : `Copy All (${savedUnmappedTables.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = [
+                    'Table,Rows,Suggested Feature',
+                    ...savedUnmappedTables.map(
+                      (t) => `"${t.table.replace(/"/g, '""')}",${t.rowCount},"${t.suggestedFeature.replace(/"/g, '""')}"`
+                    ),
+                  ];
+                  const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `devotech-extra-tables-${savedUnmappedTables.length}.csv`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-900 text-white text-[11px] font-semibold hover:bg-amber-800"
+              >
+                <Download className="w-3.5 h-3.5" />
+                CSV
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-96 overflow-y-auto pr-1">
+            {savedUnmappedTables.map((t) => (
+              <div
+                key={t.table}
+                className="bg-white border border-amber-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="font-mono font-bold text-slate-900 truncate">{t.table}</div>
+                  <div className="text-[10px] text-slate-600 truncate">{t.suggestedFeature}</div>
+                </div>
+                <span className="font-mono text-[11px] font-bold text-amber-800 shrink-0">
+                  {t.rowCount.toLocaleString('en-US')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );

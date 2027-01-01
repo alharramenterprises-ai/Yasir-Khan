@@ -116,6 +116,15 @@ export function saveExtensionsLocal(state: ErpExtensionsState): void {
   }
 }
 
+export function clearExtensionsLocal(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export async function fetchExtensionsFromServer(): Promise<ErpExtensionsState | null> {
   try {
     const token = await getActiveBearerToken();

@@ -463,7 +463,11 @@ export async function syncErpWorkspaceToServer(dataset: unknown): Promise<boolea
   }
 }
 
-export async function fetchWorkspaceFromServer<T>(): Promise<{ dataset: T; lastSyncedAt: string | null }> {
+export async function fetchWorkspaceFromServer<T>(): Promise<{
+  dataset: T;
+  lastSyncedAt: string | null;
+  workspaceClearedAt?: string | null;
+}> {
   if (typeof DecompressionStream !== 'undefined') {
     const token = await getActiveBearerToken();
     if (token) {
@@ -478,21 +482,21 @@ export async function fetchWorkspaceFromServer<T>(): Promise<{ dataset: T; lastS
               new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>
             );
             const text = await new Response(decompressed).text();
-            return JSON.parse(text) as { dataset: T; lastSyncedAt: string | null };
+            return JSON.parse(text) as { dataset: T; lastSyncedAt: string | null; workspaceClearedAt?: string | null };
           }
           const buf = await res.arrayBuffer();
           const decompressed = new Blob([buf])
             .stream()
             .pipeThrough(new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
           const text = await new Response(decompressed).text();
-          return JSON.parse(text) as { dataset: T; lastSyncedAt: string | null };
+          return JSON.parse(text) as { dataset: T; lastSyncedAt: string | null; workspaceClearedAt?: string | null };
         }
       } catch {
         // Fall through to standard JSON endpoint
       }
     }
   }
-  return apiFetch<{ dataset: T; lastSyncedAt: string | null }>('/api/erp/workspace');
+  return apiFetch<{ dataset: T; lastSyncedAt: string | null; workspaceClearedAt?: string | null }>('/api/erp/workspace');
 }
 
 export interface DevotechServerStatus {
@@ -500,6 +504,7 @@ export interface DevotechServerStatus {
   importedAt: string | null;
   replaceAll: boolean;
   portalReadOnly?: boolean;
+  workspaceClearedAt?: string | null;
   sourceFiles: string[];
   counts: Record<string, number>;
 }
@@ -525,6 +530,12 @@ export async function updatePortalReadOnlyMode(readOnly: boolean): Promise<{ rea
   return apiFetch<{ readOnly: boolean }>('/api/erp/portal-mode', {
     method: 'POST',
     body: JSON.stringify({ readOnly }),
+  });
+}
+
+export async function clearAllErpDataOnServer(): Promise<{ cleared: boolean; workspaceClearedAt: string }> {
+  return apiFetch<{ cleared: boolean; workspaceClearedAt: string }>('/api/erp/clear-all-data', {
+    method: 'POST',
   });
 }
 

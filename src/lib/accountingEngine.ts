@@ -336,10 +336,11 @@ export function buildAccountingSnapshot(input: AccountingEngineInput): Accountin
   for (const s of input.distributionSales || []) {
     const amt = Number(s.netValue) || 0;
     if (amt <= 0) continue;
-    grossSales += amt;
+    if (String(s.flag || '').trim().toLowerCase() === 'fake') continue;
     const partyKey = (s.custCode || s.custName || 'UNKNOWN').trim().toUpperCase();
     partyReceivableMap.set(partyKey, (partyReceivableMap.get(partyKey) || 0) + amt);
     if (!inDateRange(s.isoDate, dateFrom, dateTo)) continue;
+    grossSales += amt;
     transactions.push({
       id: `sale_${s.id}`,
       date: safeDate(s.isoDate),
@@ -389,9 +390,13 @@ export function buildAccountingSnapshot(input: AccountingEngineInput): Accountin
     if (amt <= 0) continue;
     const partyKey = (note.custCode || note.custName || 'UNKNOWN').trim().toUpperCase();
     const isDebit = note.direction === 'debit';
-    partyReceivableMap.set(partyKey, (partyReceivableMap.get(partyKey) || 0) + (isDebit ? amt : -amt));
-    if (note.noteType === 'sales_return') salesReturns += amt;
+    // Skip devo_inv_cr_* from partyReceivableMap since those SM/MR credit sales are already in distributionSales.
+    const isDuplicateCreditSale = Boolean(note.id && note.id.startsWith('devo_inv_cr_'));
+    if (!isDuplicateCreditSale) {
+      partyReceivableMap.set(partyKey, (partyReceivableMap.get(partyKey) || 0) + (isDebit ? amt : -amt));
+    }
     if (!inDateRange(note.noteDate, dateFrom, dateTo)) continue;
+    if (note.noteType === 'sales_return') salesReturns += amt;
     transactions.push({
       id: `note_${note.id}`,
       date: safeDate(note.noteDate),
@@ -414,8 +419,8 @@ export function buildAccountingSnapshot(input: AccountingEngineInput): Accountin
     const amt = Math.max(0, Number(ret.totalAmount) || 0);
     if (amt <= 0) continue;
     if (ret.returnType === 'company_return') {
-      companyReturns += amt;
       if (!inDateRange(ret.returnDate, dateFrom, dateTo)) continue;
+      companyReturns += amt;
       const compName = (ret.company || 'GENERAL').trim().toUpperCase();
       transactions.push({
         id: `prn_${ret.id}`,
@@ -431,9 +436,17 @@ export function buildAccountingSnapshot(input: AccountingEngineInput): Accountin
         credit: 0,
         source: 'Transfer Out',
       });
-    } else if (!ret.erpAdjusted) {
-      salesReturns += amt;
+    } else {
+      const isDevoSr = Boolean(ret.id && ret.id.startsWith('devo_sr_'));
+      const isDevoCnItem = Boolean(ret.id && ret.id.startsWith('devo_cn_item_'));
+      // Devotech sales returns (devo_sr_ & devo_cn_item_) have erpAdjusted=true only to avoid stock double-deduction;
+      // they MUST still be reflected in P&L salesReturns (and devo_sr_ in partyReceivableMap).
+      const shouldCountPnl = !ret.erpAdjusted || isDevoSr || isDevoCnItem;
+      const shouldPostParty = !ret.erpAdjusted || isDevoSr;
+      if (!shouldCountPnl) continue;
       if (!inDateRange(ret.returnDate, dateFrom, dateTo)) continue;
+      salesReturns += amt;
+      if (!shouldPostParty) continue;
       const partyKey = (ret.partyCode || ret.partyName || 'PARTY').trim().toUpperCase();
       partyReceivableMap.set(partyKey, (partyReceivableMap.get(partyKey) || 0) - amt);
       transactions.push({
@@ -460,9 +473,9 @@ export function buildAccountingSnapshot(input: AccountingEngineInput): Accountin
     if (po.status === 'cancelled') continue;
     const amt = Math.max(0, Number(po.totalAmount) || 0);
     if (amt <= 0) continue;
-    purchases += amt;
     if (po.status !== 'received') vendorPayables += amt;
     if (!inDateRange(po.expectedDate || safeDate(po.createdAt), dateFrom, dateTo)) continue;
+    purchases += amt;
     const compName = (po.vendorName || 'VENDOR').trim().toUpperCase();
     transactions.push({
       id: `po_${po.id}`,
@@ -486,8 +499,8 @@ export function buildAccountingSnapshot(input: AccountingEngineInput): Accountin
     if (exp.status === 'rejected') continue;
     const amt = Math.max(0, Number(exp.amount) || 0);
     if (amt <= 0) continue;
-    totalExpenses += amt;
     if (!inDateRange(exp.expenseDate, dateFrom, dateTo)) continue;
+    totalExpenses += amt;
     transactions.push({
       id: `exp_${exp.id}`,
       date: safeDate(exp.expenseDate),
@@ -710,8 +723,11 @@ export function buildAccountingSnapshot(input: AccountingEngineInput): Accountin
       return sum + qty * cost;
     }, 0)
   );
+  const hasDevotechCustomers = (input.customers || []).some((c) => Boolean(c.id && c.id.startsWith('devo_cust_')));
   const partyReceivables = round2(
-    Array.from(partyReceivableMap.values()).reduce((sum, bal) => sum + (bal > 0 ? bal : 0), 0)
+    hasDevotechCustomers
+      ? (input.customers || []).reduce((sum, c) => sum + Math.max(0, Number(c.balance) || 0), 0)
+      : Array.from(partyReceivableMap.values()).reduce((sum, bal) => sum + (bal > 0 ? bal : 0), 0)
   );
   const fixedAssetsValue = round2(
     (input.extensions.fixedAssets || []).reduce(

@@ -1543,6 +1543,7 @@ export interface PharmaReturn {
   batchCode?: string;
   expiryDate?: string;
   qty: number;
+  bonusQty?: number;
   rate: number;
   totalAmount: number;
   condition: PharmaReturnCondition;

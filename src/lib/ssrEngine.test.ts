@@ -331,4 +331,101 @@ describe('ssrEngine', () => {
     assert.equal(isDistributionReturnRow(makeSale({ unit: -2, netValue: -200 })), true);
     assert.equal(isDistributionReturnRow(makeSale({ unit: 2, netValue: 200 })), false);
   });
+
+  it('uses billed tradePrice over newer master TP and deducts PharmaReturn bonusQty including bonus-only returns', () => {
+    const itemRates: ItemNetRate[] = [
+      {
+        id: 'r_mc',
+        orgId: ORG_ID,
+        company: 'MCOLSON',
+        itemGroup: 'MCOLSON-1',
+        prodCode: '1001',
+        prodName: 'BIFASIC 30MG CAP',
+        tpRate: 800, // Newer master TP after price hike
+        netCostRate: 600,
+        updatedBy: 'admin',
+      },
+    ];
+    const lookup = buildItemGroupLookup(itemRates);
+    const res = buildSsrReport({
+      distributionSales: [
+        makeSale({
+          id: 'ms1',
+          company: 'MCOLSON',
+          prodCode: '1001',
+          prodName: 'BIFASIC 30MG CAP',
+          tradePrice: 722.5, // Actual billed TP on invoice
+          price: 722.5,
+          unit: 10,
+          bonus: 4,
+          discount: 0,
+          netValue: 7225,
+          isoDate: '2026-12-10',
+          monthKey: '2026-12',
+        }),
+      ],
+      stockBatches: [makeBatch({ company: 'MCOLSON', prodCode: '1001', prodName: 'BIFASIC 30MG CAP', closingUnits: 20, closingBonus: 0, tp: 800 })],
+      itemRates,
+      pharmaReturns: [
+        {
+          id: 'devo_sr_1_1',
+          orgId: ORG_ID,
+          returnNumber: 'SRN-1',
+          returnType: 'sales_return',
+          returnDate: '2026-12-12',
+          company: 'MCOLSON',
+          partyName: 'Test Pharmacy',
+          prodCode: '1001',
+          prodName: 'BIFASIC 30MG CAP',
+          qty: 2,
+          bonusQty: 1,
+          rate: 722.5,
+          totalAmount: 1445,
+          condition: 'resaleable',
+          status: 'settled',
+          createdBy: 'admin',
+          createdByName: 'Admin',
+        },
+        {
+          id: 'devo_sr_2_1',
+          orgId: ORG_ID,
+          returnNumber: 'SRN-2',
+          returnType: 'sales_return',
+          returnDate: '2026-12-13',
+          company: 'MCOLSON',
+          partyName: 'Test Pharmacy',
+          prodCode: '1001',
+          prodName: 'BIFASIC 30MG CAP',
+          qty: 0,
+          bonusQty: 2,
+          rate: 0,
+          totalAmount: 0,
+          condition: 'resaleable',
+          status: 'settled',
+          createdBy: 'admin',
+          createdByName: 'Admin',
+        },
+      ],
+      groupLookup: lookup,
+      companyFilter: 'ALL',
+      groupFilter: 'ALL',
+      todayDate: '2026-12-13',
+      monthScope: '2026-12',
+      dateFrom: '2026-12-01',
+      dateTo: '2026-12-31',
+    });
+    const row = res.flatRows[0];
+    assert.equal(row.saleQty, 10);
+    assert.equal(row.saleBonus, 4);
+    assert.equal(row.saleAmount, 7225);
+    assert.equal(row.returnQty, 2);
+    assert.equal(row.returnBonus, 3);
+    assert.equal(row.todayReturnQty, 0);
+    assert.equal(row.todayReturnBonus, 2);
+    assert.equal(row.returnAmount, 1445);
+    assert.equal(row.netSaleQty, 8);
+    assert.equal(row.netSaleBonus, 1);
+    assert.equal(row.netSaleAmount, 5780);
+  });
 });
+

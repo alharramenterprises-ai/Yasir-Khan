@@ -148,8 +148,9 @@ export function resolveRowTpRate(
   sale: Pick<DistributionSale, 'tradePrice' | 'price' | 'unit' | 'netValue' | 'discount'>,
   fallbackBatchPrice = 0
 ): number {
-  if (savedTpRate && savedTpRate > 0) return savedTpRate;
+  // Prefer the actual invoice/line TP so mid-year TP changes never distort historical SSR sales values.
   if (sale.tradePrice && sale.tradePrice > 0) return sale.tradePrice;
+  if (savedTpRate && savedTpRate > 0) return savedTpRate;
   if (sale.price && sale.price > 0) return sale.price;
   if (fallbackBatchPrice > 0) return fallbackBatchPrice;
   const absUnits = Math.abs(Number(sale.unit || 0));
@@ -473,7 +474,9 @@ export function buildSsrReport(params: BuildSsrReportParams): SsrReportResult {
     if (!passesScope(pr.prodCode, comp)) continue;
     const iso = normalizeIsoDate(pr.returnDate);
     const mKey = iso.slice(0, 7);
-    if (!inSelectedWindow(iso, mKey)) continue;
+    const isPrevMonth = Boolean(previousMonthKey) && mKey === previousMonthKey;
+    const isInWindow = inSelectedWindow(iso, mKey);
+    if (!isInWindow && !isPrevMonth) continue;
 
     // Avoid double-counting if this return is already represented by a negative distribution sale row
     if (pr.returnNumber && returnRefsSeen.has(`${pr.prodCode}::${pr.returnNumber.trim().toUpperCase()}`)) {
@@ -484,18 +487,26 @@ export function buildSsrReport(params: BuildSsrReportParams): SsrReportResult {
     }
 
     const qty = Math.abs(Number(pr.verifiedQty ?? pr.qty ?? 0));
-    if (qty <= 0) continue;
+    const bonusQty = Math.abs(Number(pr.bonusQty ?? 0));
+    if (qty <= 0 && bonusQty <= 0) continue;
     const savedTp = rateMap.get(pr.prodCode)?.tpRate;
     const row = ensureRow(pr.prodCode, pr.prodName || '', comp, savedTp || pr.rate || 0);
-    const unitTp = savedTp && savedTp > 0 ? savedTp : pr.rate > 0 ? pr.rate : row.tpRate;
+    const unitTp = pr.rate > 0 ? pr.rate : savedTp && savedTp > 0 ? savedTp : row.tpRate;
+
+    if (isPrevMonth && pr.returnType !== 'company_return') {
+      row.lastMonthQty -= qty;
+    }
+    if (!isInWindow) continue;
 
     if (pr.returnType === 'company_return') {
       row.transferredQty += qty;
     } else {
       row.returnQty += qty;
-      row.returnAmountRaw += unitTp > 0 ? qty * unitTp : Math.abs(Number(pr.totalAmount || 0));
+      row.returnBonus += bonusQty;
+      row.returnAmountRaw += qty > 0 ? (unitTp > 0 ? qty * unitTp : Math.abs(Number(pr.totalAmount || 0))) : 0;
       if (effectiveTodayDate && iso === effectiveTodayDate) {
         row.todayReturnQty += qty;
+        row.todayReturnBonus += bonusQty;
       }
     }
   }
@@ -518,10 +529,10 @@ export function buildSsrReport(params: BuildSsrReportParams): SsrReportResult {
 
     const netSaleQty = acc.saleQty - acc.returnQty;
     const netSaleBonus = acc.saleBonus - acc.returnBonus;
-    // Gross TP Amount strictly (NO discount less)
-    const saleAmount = tpRate > 0 ? acc.saleQty * tpRate : acc.saleAmountRaw;
-    const returnAmount = tpRate > 0 ? acc.returnQty * tpRate : acc.returnAmountRaw;
-    const netSaleAmount = tpRate > 0 ? netSaleQty * tpRate : acc.saleAmountRaw - acc.returnAmountRaw;
+    // Gross TP Amount strictly (NO discount less), using actual billed TP per line when available
+    const saleAmount = acc.saleAmountRaw > 0 || acc.saleQty === 0 ? acc.saleAmountRaw : acc.saleQty * tpRate;
+    const returnAmount = acc.returnAmountRaw > 0 || acc.returnQty === 0 ? acc.returnAmountRaw : acc.returnQty * tpRate;
+    const netSaleAmount = saleAmount - returnAmount;
     const closingAmount = tpRate > 0 ? acc.closingQty * tpRate : acc.closingBatchValue;
 
     // Balance formula: OPEN + RCVD = TOTAL; TOTAL - TRANSFERRED - NET SALE = CLOSING

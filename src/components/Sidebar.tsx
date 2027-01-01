@@ -87,6 +87,7 @@ interface SidebarProps {
   syncingOutbox?: boolean;
   lastSyncedAt?: string | null;
   onSyncNow?: () => Promise<void> | void;
+  portalReadOnly?: boolean;
 }
 
 interface MenuItemDef {
@@ -126,6 +127,7 @@ export function Sidebar({
   isOnline = true,
   syncingOutbox = false,
   onSyncNow,
+  portalReadOnly = false,
 }: SidebarProps) {
   const { profile, effectiveRole, simulatedRole, setSimulatedRole, logout } = useAuth();
   const [openCategoryId, setOpenCategoryId] = useState<string | null>(null);
@@ -255,14 +257,59 @@ export function Sidebar({
     },
   ];
 
-  const visibleCategories = categories
+  const portalCategories: MenuCategoryDef[] = [
+    {
+      id: 'tracking_ledgers',
+      label: 'Tracking & Ledgers',
+      icon: Landmark,
+      items: [
+        { id: 'party_ledger', label: 'Party Balance Ledger', icon: Landmark, subGroup: 'Ledgers & Recovery' },
+        { id: 'recovery_reports', label: 'Recovery & Balance Reports', icon: BarChart3, subGroup: 'Ledgers & Recovery' },
+        { id: 'banks', label: 'Banks & Ledgers (View)', icon: Building2, subGroup: 'Ledgers & Recovery' },
+        { id: 'aging_profit', label: 'Aging & Route Profit', icon: Clock, subGroup: 'Ledgers & Recovery' },
+        { id: 'profit', label: 'Profit & Loss (Bonus Net)', icon: Calculator, subGroup: 'Ledgers & Recovery' },
+        { id: 'deep_accounting', label: 'Capital, JV & Trial Balance', icon: BookOpen, subGroup: 'Ledgers & Recovery' },
+        { id: 'tax_register', label: 'Tax Register (WHT)', icon: Landmark, subGroup: 'Ledgers & Recovery' },
+        { id: 'sales_drops', label: 'Sales Drop & Up Focus', icon: TrendingDown, subGroup: 'Sales & Stock Reports' },
+        { id: 'ssr', label: 'SSR Report (Sales & Stock)', icon: ClipboardList, subGroup: 'Sales & Stock Reports' },
+        { id: 'distribution', label: 'Distribution & Reports', icon: BarChart3, subGroup: 'Sales & Stock Reports' },
+        { id: 'item_ledger', label: 'Item Ledger (Batch/Exp/Bonus)', icon: FileSpreadsheet, subGroup: 'Sales & Stock Reports' },
+        { id: 'items', label: 'Item List (Code/TP/Cost)', icon: ListOrdered, subGroup: 'Sales & Stock Reports' },
+        { id: 'discount_claim_report', label: 'Discount Claim Report', icon: FileSpreadsheet, subGroup: 'Sales & Stock Reports' },
+        { id: 'short_expiry', label: 'Expired / Short Expiry', icon: AlertTriangle, subGroup: 'Tracking & Alerts' },
+        { id: 'license_alerts', label: 'Drug License & Form-9', icon: FileBadge2, subGroup: 'Tracking & Alerts' },
+        { id: 'salesman_reports', label: 'Salesman Reports', icon: UserCheck, subGroup: 'Tracking & Alerts' },
+        { id: 'mr_sales', label: 'MR Sales (Area / Party)', icon: BarChart3, subGroup: 'Tracking & Alerts' },
+        { id: 'tracking', label: 'Live Map & Attendance', icon: MapPin, subGroup: 'Tracking & Alerts' },
+        { id: 'smart_analytics', label: 'Analytics & Report Builder', icon: Sparkles, subGroup: 'Tracking & Alerts' },
+        { id: 'sas_export', label: 'SAS Data Export (ZIP)', icon: FileArchive, subGroup: 'Tracking & Alerts' },
+      ],
+    },
+    {
+      id: 'portal_import_admin',
+      label: 'Import & Admin',
+      icon: Database,
+      items: [
+        { id: 'devotech_import', label: 'Devotech Daily SQL Import', icon: Database },
+        { id: 'backup', label: 'Auto-Backup & Snapshots', icon: Database },
+        { id: 'team', label: 'Team & Access', icon: Users },
+        { id: 'audit', label: 'Audit Trail', icon: ShieldAlert },
+        { id: 'repo_sync', label: 'Two-Way GitHub Sync', icon: GitCompare },
+        { id: 'settings', label: 'Org Settings', icon: Settings },
+      ],
+    },
+  ];
+
+  const visibleCategories = (portalReadOnly ? portalCategories : categories)
     .map((cat) => ({
       ...cat,
       items: cat.items.filter((item) => canAccessModule(effectiveRole, item.id, customModules)),
     }))
     .filter((cat) => cat.items.length > 0);
 
-  const canOverview = canAccessModule(effectiveRole, 'dashboard', customModules);
+  const canOverview = !portalReadOnly && canAccessModule(effectiveRole, 'dashboard', customModules);
+  const canPortalReports = portalReadOnly && canAccessModule(effectiveRole, 'devotech_reports', customModules);
+  const canPortalImport = portalReadOnly && canAccessModule(effectiveRole, 'devotech_import', customModules);
 
   // Keep mobile accordion synced to active category
   useEffect(() => {
@@ -300,7 +347,7 @@ export function Sidebar({
       return { count: pendingReturnCount, critical: false, title: 'Pending sales returns (SRN)' };
     }
     if (id === 'transfer_out' && pendingTransferOutCount > 0) {
-      return { count: pendingTransferOutCount, critical: false, title: 'Pending transfer outs (PRN)' };
+      return { count: pendingTransferOutCount, critical: false, title: 'Pending transfer out (PRN)' };
     }
     if (id === 'damage_stock' && damageHoldCount > 0) {
       return { count: damageHoldCount, critical: true, title: 'Damaged stock hold' };
@@ -445,6 +492,36 @@ export function Sidebar({
             </button>
           )}
 
+          {canPortalReports && (
+            <button
+              type="button"
+              onClick={() => selectAndClose('devotech_reports')}
+              className={`flex-1 inline-flex items-center justify-center gap-2 px-3 py-3.5 text-[13px] xl:text-sm font-bold tracking-wide transition-colors whitespace-nowrap ${
+                activeModule === 'devotech_reports'
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-100 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4 shrink-0" />
+              <span>Reports Portal</span>
+            </button>
+          )}
+
+          {canPortalImport && (
+            <button
+              type="button"
+              onClick={() => selectAndClose('devotech_import')}
+              className={`flex-1 inline-flex items-center justify-center gap-2 px-3 py-3.5 text-[13px] xl:text-sm font-bold tracking-wide transition-colors whitespace-nowrap ${
+                activeModule === 'devotech_import'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-100 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <Database className="w-4 h-4 shrink-0" />
+              <span>Daily SQL Import</span>
+            </button>
+          )}
+
           {visibleCategories.map((cat) => {
             const Icon = cat.icon;
             const isOpen = openCategoryId === cat.id;
@@ -553,6 +630,36 @@ export function Sidebar({
                 >
                   <LayoutDashboard className="w-4 h-4" />
                   <span>Overview</span>
+                </button>
+              )}
+
+              {canPortalReports && (
+                <button
+                  type="button"
+                  onClick={() => selectAndClose('devotech_reports')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold rounded-lg ${
+                    activeModule === 'devotech_reports'
+                      ? 'bg-emerald-700 text-white'
+                      : 'text-emerald-900 bg-emerald-50 hover:bg-emerald-100'
+                  }`}
+                >
+                  <BarChart3 className="w-4 h-4" />
+                  <span>Reports Portal</span>
+                </button>
+              )}
+
+              {canPortalImport && (
+                <button
+                  type="button"
+                  onClick={() => selectAndClose('devotech_import')}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold rounded-lg ${
+                    activeModule === 'devotech_import'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-800 bg-slate-50 hover:bg-slate-100'
+                  }`}
+                >
+                  <Database className="w-4 h-4" />
+                  <span>Daily SQL Import</span>
                 </button>
               )}
 
